@@ -6987,8 +6987,39 @@ def main():
                 if bio_bot_plan:
                     # True-DS GameInfo is authoritative; the original engine
                     # handles any spawn/AI behavior. Never forge ZONE users or
-                    # emulate movement. A missing NumPlayers reflection safely
-                    # skips native command dispatch.
+                    # emulate movement. Report every transition, including the
+                    # case where native NumPlayers remains zero after client join.
+                    bot_probe_path = (
+                        Path(str(ready_file) + ".bio-bot-probe.json")
+                        if ready_file else None
+                    )
+
+                    def publish_bio_probe(snapshot):
+                        print(
+                            "[AFDEV-BIO-BOT] checkpoint "
+                            + json.dumps(snapshot, sort_keys=True),
+                            flush=True,
+                        )
+                        if bot_probe_path is None:
+                            return
+                        try:
+                            temp_path = Path(str(bot_probe_path) + ".tmp")
+                            temp_path.write_text(
+                                json.dumps(snapshot, indent=2, sort_keys=True) + "\n",
+                                encoding="utf-8",
+                            )
+                            os.replace(temp_path, bot_probe_path)
+                        except OSError as exc:
+                            print(f"[AFDEV-BIO-BOT] Report write failed: {exc}")
+
+                    publish_bio_probe({
+                        "status": "probe_starting",
+                        "mode_id": int(args.mode_id),
+                        "map": map_name,
+                        "game_class": game_class,
+                        "requested_bots": 1,
+                        "confirmed_spawned_bots": 0,
+                    })
                     try:
                         bio_authority = inspect_authority_world(
                             pi.hProcess, pi.hThread, final_gworld
@@ -7005,6 +7036,7 @@ def main():
                                 pi.hProcess, pi.hThread, engine_ptr, log_ptr, cmd
                             ),
                             process_alive=process_alive,
+                            publish=publish_bio_probe,
                         )
                     except Exception as exc:
                         bot_probe = {
@@ -7012,21 +7044,15 @@ def main():
                             "confirmed_spawned_bots": 0,
                             "error": f"{type(exc).__name__}: {exc}",
                         }
+                        publish_bio_probe(bot_probe)
                         print(f"[AFDEV-BIO-BOT] Nonfatal probe error: {exc}")
                     print(
-                        "[AFDEV-BIO-BOT] Result (NOT spawn proof): "
-                        + json.dumps(bot_probe, sort_keys=True)
+                        "[AFDEV-BIO-BOT] Final result (NOT spawn proof): "
+                        + json.dumps(bot_probe, sort_keys=True),
+                        flush=True,
                     )
-                    if ready_file:
-                        probe_path = Path(str(ready_file) + ".bio-bot-probe.json")
-                        try:
-                            probe_path.write_text(
-                                json.dumps(bot_probe, indent=2, sort_keys=True) + "\n",
-                                encoding="utf-8",
-                            )
-                            print(f"[AFDEV-BIO-BOT] Report: {probe_path}")
-                        except OSError as exc:
-                            print(f"[AFDEV-BIO-BOT] Report write failed: {exc}")
+                    if bot_probe_path:
+                        print(f"[AFDEV-BIO-BOT] Report: {bot_probe_path}")
 
                 print(
                     "[AFDEV-v41] Press Ctrl+C in this loader only when you "
