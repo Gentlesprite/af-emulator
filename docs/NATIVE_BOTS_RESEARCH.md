@@ -58,3 +58,46 @@ No `TGBioBot` or `BioAIController` symbol was found in the sampled dump searches
 5. **Host controls.** Only after live validation, expose bot count and AI difficulty with room capacity protection and lifecycle cleanup; keep stock matchmaking/profile persistence untouched.
 
 Existing ServerMove repairs and `main` remain unchanged. Original executables, `.u` packages, dumps and map assets must never be committed to Git.
+
+
+## Experimental implementation: native command probe (2026-10-21)
+
+Commits on this branch add:
+
+- \`tools/server_spawner/afdev_bio_bot_probe.py\`: strict 516/521 game-class and Bio map guard, real-player-count readiness check, read-only native reflection and pre/post Unreal \`GETALL\` inspection.
+- \`tools/server_spawner/AFDevLoader_v48_spawner_multi_instance.py\`: opt-in invocation after true-DS \`SESSION_READY\`, using its existing validated game-thread \`UTGameEngine::Exec\` call.
+- The only experimental world-changing command is **one** \`ADDBOTS 1\` attempt; no retries or synthetic account/network player creation.
+- The probe runs only when explicitly configured with \`AF_BIO_BOT_COUNT=1\`. The default \`0\` adds no work and changes no normal match behavior. Other modes do not dispatch bot commands even when the flag exists.
+- It will **not issue ADDBOTS** if authoritative \`GameInfo.NumPlayers\` cannot be safely reflected, no human has joined, the match is full, or the Bio game/map identity is wrong.
+- This version supports **at most one experimental bot**. Bot difficulty, infected AI control, pawn re-possession after infection, human combat behavior and scoreboard replication are not implemented or verified.
+
+**Important:** An Exec return or \`native_command_sent_unverified\` is *not proof* that \`ADDBOTS\` was routed to the in-world \`TGBioMatch\`, that a \`TGBot\` actor spawned, or that it can function after infection.
+
+### First live Bio match test (the next required evidence)
+
+Use your own locally installed **Assault Fire PH v1.0.0.24** with the current branch and the normal existing AFDEV startup. In the administrator PowerShell process that starts the emulator, set:
+
+\`\`\`powershell
+$env:AF_BIO_BOT_COUNT = '1'
+.\START_ASSAULT_FIRE.ps1
+\`\`\`
+
+Choose a **Bio / Mutation (ModeId 516)** match on \`Bio-Capital_4_Main\` (MapId 39), preferably with room capacity at least 2. Join the match with a real client. Allow the native game to finish loading; the probe checks for the first real player via \`GameInfo.NumPlayers\` before attempting the command. This is not a request to test Hero Bio yet.
+
+Inspect the AFDEV loader output for \`[AFDEV-BIO-BOT]\`. The probe also writes a JSON report beside the per-room \`SESSION_READY.json\`, named \`SESSION_READY.json.bio-bot-probe.json\`. It is generated only when the opt-in probe runs and the ready-file location is supplied by the spawner. If \`SESSION_READY\` is absent, investigate the original DS handoff first.
+
+The first useful evidence is: the log lines from \`[AFDEV-BIO-BOT]\`, the JSON report, whether an actual new bot player appears, and whether it moves/shoots or survives infection. A \`status\` of \`native_command_sent_unverified\` means the command was attempted but **bot spawning is still unknown**.
+
+To revert immediately without changing files:
+
+\`\`\`powershell
+Remove-Item Env:AF_BIO_BOT_COUNT -ErrorAction SilentlyContinue
+\`\`\`
+
+Restart the emulator after removing the variable.
+
+**Safety:** This is an experimental original-game command path. Test on an isolated local Bio room, not your stable public server. It does not patch TGame or ServerMove, force an unknown function pointer, or add fake player records.
+
+### Non-live checks completed
+
+Syntax parsing passed for both Python files. Lightweight input checks confirmed a single bot plan is accepted for the stock Bio and Hero Bio class/map combinations and that Survival (ModeId 8193) receives no Bio-bot plan. **No Windows game process or client was run; native spawning and infection remain unverified.**
