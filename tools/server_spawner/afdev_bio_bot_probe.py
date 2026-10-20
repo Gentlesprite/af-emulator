@@ -173,11 +173,22 @@ def run_native_probe(
         observations.append(int(read_u32(hproc, game_info + off)))
         time.sleep(0.25)
     players_after = observations[-1] if observations else None
+    count_increased = any(
+        v > int(result["players_before"]) for v in observations
+    )
+    status = (
+        "native_addbots_player_count_increased_unverified"
+        if count_increased else
+        "native_addbots_no_player_count_increase"
+    )
+    log(
+        f"[AFDEV-BIO-BOT] Native AddBots result: status={status} "
+        f"players_before={result['players_before']} players_after={players_after}; "
+        "controller/pawn replication and mutation AI still need live proof"
+    )
     return checkpoint(
-        "native_addbots_call_finished_unverified",
+        status,
         players_after=players_after,
         player_count_observations=observations,
-        native_player_count_increased=any(
-            v > int(result["players_before"]) for v in observations
-        ),
+        native_player_count_increased=count_increased,
     )
