@@ -27,6 +27,13 @@ def should_persist(source, message, level=None):
         return False
     if source == 'actor':
         return False
+    # Native Bio bot diagnostics are sparse, opt-in, and needed to distinguish
+    # preflight rejection from an actual ADDBOTS dispatch. Preserve them even
+    # when ordinary loader chatter is omitted from bounded SQLite history.
+    if source == 'loader' and '[AFDEV-BIO-BOT]' in text:
+        return True
+    if source == 'spawner' and text.startswith('BIO-BOT room='):
+        return True
     # Routine packet output may contain user text or protocol field names.
     if re.search(r'FOLLOW-UP (?:RX|FRAME)|TGame (?:APP:|post-CHGSKEY)|TX ZN2C_|RX CHUNK|HEARTBEAT', text, re.I):
         return False
