@@ -139,3 +139,51 @@ This branch now:
 These fixes require a backend restart; they cannot recreate discarded log events from the previous run. The targeted JSON report may still exist in its temporary room directory. The default server shutdown deletes that temporary directory, so **read/copy the JSON report before stopping the backend**.
 
 No second in-game test is required until the report is inspected and the direct Bio-game function ownership has been assessed.
+
+## Native spawn follow-up: original Bio report and direct ProcessEvent path (2026-10-21)
+
+The user provided original per-room `SESSION_READY`, `BRIDGE_STATE` and `SESSION_READY.json.bio-bot-probe.json` files. These establish that the test was **regular Bio Mutation** (`0x204`, not Hero Bio), on `Bio-Capital_4_Main` / MapId 39, with `MaxPlayers=16`, native movement and zero DS key verified, and a live bridge/peer. The native probe reported:
+
+```json
+{
+  "status": "native_command_sent_unverified",
+  "console_result": 1,
+  "players_before": 1,
+  "players_after": 1,
+  "native_player_count_increased": false,
+  "confirmed_spawned_bots": 0,
+  "reflection": {
+    "AddBot": true,
+    "AddBots": true,
+    "CanAddBotInThisGameMode": true,
+    "NumPlayers": true,
+    "ServerAddBots": false
+  }
+}
+```
+
+The old approach's generic engine `Exec("ADDBOTS 1")` returned true **without spawning a bot**. Do not retry that command merely because it returned 1.
+
+### Exact-build static analysis (original AFDEV dump)
+
+Read-only investigation of the user's existing `/home/nzbuild/tgameafdevdump/TGame_AFDEV.DMP`, cross-checked with repository `tools/research/af_objects_10024.json` and `af_symbols_10024.json`, confirmed:
+
+- `UObject::ProcessEvent` starts at `0x00483440`, and its original implementation ends at `0x00483849: C2 0C 00` (`ret 0x0C`, ECX=this, arguments Function/Params/Result).
+- `UFunction` class vtable `0x01A1ECE0`, `FunctionFlags +0xAC`, `ParmsSize +0xBE`.
+- `UTGame.AddBots` UFunction in this captured process (owned by UTGame) takes **one integer named Num**, has `ParmsSize=4`, `FunctionFlags=0x20202`, one `IntProperty` with `CPF_Parm=0x80`, and uses the original script native thunk. A derived `TGPlayerController.AddBots` also exists and separately takes one integer, so **the exact object owner matters**.
+- `TGGame.AddBot` (a different function from `AddBots`) takes `BotName`, `bUseTeamIndex`, `TeamIndex`, `BotUin` and returns an object, with `ParmsSize=36`. A `TGRoundMatch.AddBot` override also exists.
+- `TGGame.CanAddBotInThisGameMode(int ModeId)` has `ParmsSize=8` including a boolean return. Its 37-byte original script contains a comparison against literal `0x1002` (**Team Deathmatch**, 4098), then a true/false branch. The likely built-in game-mode allowlist therefore excludes Bio 516. This is strong static evidence, but was not directly executed in a live Bio match.
+
+### New guarded native implementation
+
+The branch now has `tools/server_spawner/afdev_bio_direct_spawn.py`: a strict read-only validation of the live inherited `GameInfo.AddBots` UFunction, its exact class vtable, one-int parameter layout, original ProcessEvent entry bytes and `ret 0x0C`. The true dedicated-server loader then makes a **single** game-thread call to the verified original `UObject::ProcessEvent` with ECX=the live Bio GameInfo, Function=its reflected `AddBots` UFunction, Params=one little-endian `int(1)`, Result=NULL. It restores registers/flags and returns to the original game-thread instruction.
+
+The previous generic console `ADDBOTS` request is **removed** from this experiment. If any metadata check fails, no direct native call is dispatched; the JSON report records `native_addbots_signature_blocked`. If it completes, the experiment observes native `GameInfo.NumPlayers` for 2 seconds and reports one of:
+
+- `native_addbots_no_player_count_increase` — no native player-count increase observed; spawning still missing.
+- `native_addbots_player_count_increased_unverified` — a count increase was observed; actual bot pawn, replication, AI, infectability, scoreboard and transformation still require independent live checks.
+- `error` — the native attempt failed or timed out; inspect the report and original loader log before retrying.
+
+**Do not interpret ProcessEvent completion itself as bot creation.** It may still be prevented by Mutation-mode logic, missing Bio-compatible pawn/AI classes, bot roster configuration or round gating. No stock mode rules or installed game executable bytes are patched; this is a private AFDEV runtime-only opt-in, guarded by `AF_BIO_BOT_COUNT=1`.
+
+Offline validation completed: both modified modules and loader parse successfully, synthetic exact-build UFunction metadata passed, a deliberately incorrect parameter-size signature was rejected, the assembled x86 call stub matched the expected native ProcessEvent target, and the original dump was checked for the real UFunction layout. The direct native call **has not been executed on Windows**. The next step is exactly one local Bio match live test, with a strict stop if AFDEV crashes.
