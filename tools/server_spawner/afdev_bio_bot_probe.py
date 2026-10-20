@@ -65,6 +65,7 @@ def run_native_probe(
     read_u32,
     invoke_addbots,
     process_alive,
+    census_bots=None,
     log=print,
     publish=None,
     timeout=55.0,
@@ -176,6 +177,20 @@ def run_native_probe(
     else:
         return checkpoint("waiting_for_real_player_timed_out")
 
+    # Read-only census separates real original UE3 bot controller/pawn actors
+    # from NumPlayers / NumBots counters that may not prove actor creation.
+    def safe_census():
+        if census_bots is None:
+            return {"status": "not_configured"}
+        try:
+            return census_bots()
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            return {"status": "native_actor_scan_unavailable",
+                    "reason": f"{type(exc).__name__}: {exc}"}
+
+    baseline_census = safe_census()
+    checkpoint("native_bot_census_before", native_census_before=baseline_census)
+
     # Earlier live test proved UTGameEngine::Exec("ADDBOTS 1") returned 1
     # without changing NumPlayers. Do not replay that ineffective path.
     # Invoke the *reflected UFunction on authoritative GameInfo* only after
@@ -204,6 +219,15 @@ def run_native_probe(
         time.sleep(0.25)
     players_after = observations[-1] if observations else None
     bots_after = bot_observations[-1] if bot_observations else None
+    after_census = safe_census()
+    prev_pawns = int(baseline_census.get("possessed_bot_pawns", 0))
+    current_pawns = int(after_census.get("possessed_bot_pawns", 0))
+    observed_new_native_pawns = (
+        max(0, current_pawns - prev_pawns)
+        if baseline_census.get("status") == "native_actor_census_completed"
+        and after_census.get("status") == "native_actor_census_completed"
+        else 0
+    )
     count_increased = any(
         v > int(result["players_before"]) for v in observations
     )
@@ -228,6 +252,8 @@ def run_native_probe(
         players_after=players_after,
         native_bots_after=bots_after,
         native_bot_count_increased=bool(bots_increased),
+        native_census_after=after_census,
+        new_possessed_native_bot_pawns_observed=observed_new_native_pawns,
         player_count_observations=observations,
         bot_count_observations=bot_observations,
         native_player_count_increased=count_increased,
