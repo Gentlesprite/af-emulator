@@ -103,3 +103,39 @@ Restart the emulator after removing the variable.
 ### Non-live checks completed
 
 Syntax parsing passed for both Python files. Lightweight input checks confirmed a single bot plan is accepted for the stock Bio and Hero Bio class/map combinations and that Survival (ModeId 8193) receives no Bio-bot plan. **No Windows game process or client was run; native spawning and infection remain unverified.**
+
+## Mutation live test: October 21 at 02:19 (one bot not visible)
+
+**Observed:** The normal server-only launch reached ModeId `0x204` (516), AFDEV replied on UDP 7777, the client entered gameplay, and the scoreboard showed only the real player. The native probe reported:
+
+```text
+02:19:20 checking_authoritative_game_info
+02:19:20 waiting_for_real_player (0)
+02:19:24 dispatching_native_addbots (1)
+02:19:25 native_command_sent_unverified (1 observed)
+```
+
+This proves the original GameInfo player-count wait and the one-shot `ADDBOTS 1` command dispatch occurred. **It does not prove the command was accepted or any bot actor was constructed**. A `[Syntax] Leave the match` notification appeared in the UI, but it cannot be linked to native bot creation without additional actor or player identity evidence. `0xFF02` ZONE requests are a separate issue and should not be treated as the cause of this spawn failure.
+
+**Key remaining evidence is already on the original Windows machine** (while the backend is still alive):
+
+```powershell
+Get-Content -LiteralPath 'C:\Users\Admin\AppData\Local\Temp\assaultfire-ds-e1yrqs5q\room-1-slot-0\SESSION_READY.json.bio-bot-probe.json'
+```
+
+The report includes reflected function names (`AddBots`, `ServerAddBots`, `AddBot`, `CanAddBotInThisGameMode`), the engine command return and native player counts before/after the request. Determine whether the `TGBioMatch` GameInfo exposes these names before attempting a different native spawn invocation. `GETALL` and Exec return status are diagnostic, not spawn proof.
+
+**Static UnrealScript background:** `UTGame.AddBots(int Num)` in standard UE3/UDK is an *exec function on the GameInfo class*. Calling the generic `GameEngine::Exec` handler is not guaranteed to route to a Bio game's `AddBots`, even if the symbol exists somewhere in memory. Also, a Bio GameInfo need not derive from `UTGame`. Avoid substituting speculative raw `ProcessEvent` offsets or injecting commands into the client.
+
+### Diagnostic preservation fix
+
+The previously suggested `loader.log` may be absent **by design**: with `AF_DS_DIAGNOSTICS_DB` enabled, the bridge redirects AFDEV loader stdout into a SQLite pipe and doesn't create the text file. Production SQLite filtering also dropped most routine bot-probe messages.
+
+This branch now:
+- Explicitly persists opt-in `[AFDEV-BIO-BOT]` and `BIO-BOT room=` events in the bounded diagnostics database.
+- Tees the AFDEV stdout pipe into a bounded (~4 MiB) `loader.log` while retaining SQLite capture.
+- Continues to emit checkpoints in the ordinary DS-spawner console.
+
+These fixes require a backend restart; they cannot recreate discarded log events from the previous run. The targeted JSON report may still exist in its temporary room directory. The default server shutdown deletes that temporary directory, so **read/copy the JSON report before stopping the backend**.
+
+No second in-game test is required until the report is inspected and the direct Bio-game function ownership has been assessed.
