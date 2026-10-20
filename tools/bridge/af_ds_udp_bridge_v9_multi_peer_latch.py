@@ -649,8 +649,11 @@ def main():
         if DS_DIAGNOSTICS:
             global LOADER_DIAGNOSTIC_THREAD
             LOADER_DIAGNOSTIC_TAIL.clear()
-            LOADER_DIAGNOSTIC_THREAD = capture_pipe(loader_proc.stdout, DS_DIAGNOSTICS,
-                *diagnostic_context(), "loader", LOADER_DIAGNOSTIC_TAIL)
+            LOADER_DIAGNOSTIC_THREAD = capture_pipe(
+                loader_proc.stdout, DS_DIAGNOSTICS,
+                *diagnostic_context(), "loader", LOADER_DIAGNOSTIC_TAIL,
+                tee_path=loader_log,
+            )
         loader_pid_file.write_text(str(loader_proc.pid), encoding="utf-8")
         spawn_started = time.time()
         trigger_client = addr
