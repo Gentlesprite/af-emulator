@@ -63,16 +63,16 @@ def run_native_probe(
     construct_fname,
     find_field,
     read_u32,
-    exec_command,
+    invoke_addbots,
     process_alive,
     log=print,
     publish=None,
     timeout=55.0,
 ):
-    """Wait for a real player, then make one unverified native ADD BOTS request.
+    """Wait for a real player then call the original GameInfo.AddBots once.
 
-    Caller supplies only existing AFDEV loader helpers. The *return* from an
-    Exec command is not evidence of a spawned bot, replicated pawn, or AI.
+    The loader supplies a separate signature-checked ProcessEvent invoker.
+    Finishing that call is NOT evidence a usable or replicated bot spawned.
     """
     result = {
         "mode_id": plan.mode_id,
@@ -148,24 +148,36 @@ def run_native_probe(
     else:
         return checkpoint("waiting_for_real_player_timed_out")
 
-    # GETALL is a diagnostic read of the stock UObject registry. It may be
-    # unhandled or have no entries; either outcome is evidence, not failure.
-    # The engine may not route ADDBOTS to GameInfo in true dedicated mode.
-    # This is deliberately a *single* opt-in request, not a repeated retry.
-    checkpoint("native_command_preflight")
-    log("[AFDEV-BIO-BOT] Querying stock UTBot pawn references before native request")
-    before = exec_command("GETALL TGBot Pawn")
-    log("[AFDEV-BIO-BOT] Requesting ADDBOTS 1 through native GameEngine::Exec")
-    checkpoint("dispatching_native_addbots")
-    command_result = exec_command("ADDBOTS 1")
-    log(f"[AFDEV-BIO-BOT] ADDBOTS returned {command_result!r}; spawn NOT verified")
-    time.sleep(1.0)
-    after = exec_command("GETALL TGBot Pawn")
-    players_after = int(read_u32(hproc, game_info + off))
-    return checkpoint("native_command_sent_unverified",
+    # Earlier live test proved UTGameEngine::Exec("ADDBOTS 1") returned 1
+    # without changing NumPlayers. Do not replay that ineffective path.
+    # Invoke the *reflected UFunction on authoritative GameInfo* only after
+    # the exact-build native signature check passes in the separate invoker.
+    if invoke_addbots is None:
+        return checkpoint("native_addbots_invoker_missing")
+    checkpoint("preflight_native_gameinfo_addbots")
+    try:
+        native = invoke_addbots(game_info)
+    except ValueError as exc:
+        log(f"[AFDEV-BIO-BOT] Native function preflight BLOCKED: {exc}")
+        return checkpoint("native_addbots_signature_blocked", reason=str(exc))
+    checkpoint("native_process_event_completed_unverified", native_call=native)
+    log(
+        "[AFDEV-BIO-BOT] GameInfo.AddBots(1) ProcessEvent returned. "
+        "Actual bot spawning, replication and infection remain unverified."
+    )
+    # Keep a bounded observation window for delayed changes to GameInfo.
+    observations = []
+    for _ in range(8):
+        if not process_alive(hproc):
+            break
+        observations.append(int(read_u32(hproc, game_info + off)))
+        time.sleep(0.25)
+    players_after = observations[-1] if observations else None
+    return checkpoint(
+        "native_addbots_call_finished_unverified",
         players_after=players_after,
-        native_player_count_increased=players_after > int(result["players_before"]),
-        console_result=command_result,
-        getall_before_result=before,
-        getall_after_result=after,
+        player_count_observations=observations,
+        native_player_count_increased=any(
+            v > int(result["players_before"]) for v in observations
+        ),
     )
