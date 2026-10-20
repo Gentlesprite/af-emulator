@@ -7139,10 +7139,6 @@ def main():
                                 int(bio_authority.get("game_info") or 0),
                                 read_u32=read_u32,
                                 read_remote=read_remote,
-                                find_field=_pve_find_field,
-                                construct_fname=lambda proc, name: (
-                                    _pve_construct_fname(proc, pi.hThread, name)
-                                ),
                             ),
                             publish=publish_bio_probe,
                         )
