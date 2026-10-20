@@ -1379,6 +1379,10 @@ class DedicatedServerSpawner:
                         snapshot.get("observed_native_players"),
                         snapshot.get("players_before"),
                         snapshot.get("players_after"),
+                        snapshot.get("native_bots_before"),
+                        snapshot.get("native_bots_after"),
+                        snapshot.get("native_bot_count_increased"),
+                        snapshot.get("reason"),
                         snapshot.get("error"),
                     )
                     if token != last_bio_bot_snapshot:
@@ -1388,6 +1392,8 @@ class DedicatedServerSpawner:
                         self._log(
                             f"BIO-BOT room={allocation.room_id} status={status} "
                             f"native_players={observed} "
+                            f"player_count={snapshot.get('players_before')}->{snapshot.get('players_after')} "
+                            f"native_bots={snapshot.get('native_bots_before')}->{snapshot.get('native_bots_after')} "
                             f"confirmed_spawned={int(snapshot.get('confirmed_spawned_bots') or 0)} "
                             f"report={bio_bot_report}"
                         )
