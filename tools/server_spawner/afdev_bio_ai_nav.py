@@ -106,8 +106,12 @@ class NavGraph:
         if start not in self.nodes or end not in self.nodes:
             return ()
         avoid = set(blocked)
-        if end in avoid or start in avoid:
+        # The bot cannot avoid the node it is physically occupying. Only
+        # prohibit future waypoints, never make the entire route unreachable
+        # by blocking its start.
+        if end in avoid and end != start:
             return ()
+        avoid.discard(start)
         queue: list[tuple[float, str]] = [(0.0, start)]
         best = {start: 0.0}
         previous: dict[str, str] = {}
