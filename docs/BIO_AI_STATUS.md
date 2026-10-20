@@ -67,3 +67,15 @@ If the actor census finds genuine native bot controller + pawn, the next task is
 ## Ground rules
 
 Don't create fake ZONE sessions to masquerade as bots. Don't claim the Python AI is playing in matches until a real UE3 bot pawn is independently observed. Never merge speculative game-thread trampolines into stable main or modify the retail client/server executable without isolated verification. Avoid needless repeated live tests.
+
+## Subsequent native-evidence milestone (same session)
+
+The fully read-only actor census was corrected so **all** class/property name resolution comes from bounded `ReadProcessMemory` and the original `GNames` table. It no longer invokes an injected `FName` constructor or suspends the game thread.
+
+Focused synthetic original-layout check: a `TGBot` class inheriting an `UTBot`-family class with a reflected `Pawn` object property produced `recognized_bot_controllers=1` and `possessed_bot_pawns=1` without any write callbacks.
+
+The complete one-bot probe state machine was checked offline with mocked native reads. Simulated `GameInfo.NumBots: 0→1`, native `TGBot` count `0→1` and possessed pawn `0→1` appeared in the generated report while `confirmed_spawned_bots=0` appropriately remained **unconfirmed pending retail-client evidence**. The same program records one immediate and one delayed actor census to detect short-lived native actors.
+
+The Advanced Python worker also now runs its proposed actions through `afdev_bio_ai_actuator_gate.py`. Offline checks demonstrated role switching (human fire → zombie pursuit → melee), rejection of unverified target IDs, nav waypoint checks, stale frame refusal and dry-run output only.
+
+**Native movement/fire is still disabled intentionally.** Original dump signatures for `Controller.MoveTo/MoveToward` are *latent*, so they cannot safely be treated as ordinary independent `ProcessEvent` calls from an external game-thread trampoline. The user-selected Advanced intelligence remains a planner, not yet a live AFDEV actor controller.
