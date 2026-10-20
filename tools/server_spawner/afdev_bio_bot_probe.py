@@ -165,7 +165,7 @@ def run_native_probe(
     return checkpoint("native_command_sent_unverified",
         players_after=players_after,
         native_player_count_increased=players_after > int(result["players_before"]),
-        "console_result": command_result,
-        "getall_before_result": before,
+        console_result=command_result,
+        getall_before_result=before,
         getall_after_result=after,
     )
