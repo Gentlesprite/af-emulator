@@ -31,6 +31,11 @@ import time
 import uuid
 import json
 
+try:
+    from .afdev_bio_bot_probe import plan_from_environment, run_native_probe
+except ImportError:
+    from afdev_bio_bot_probe import plan_from_environment, run_native_probe
+
 
 def _configure_utf8_stdio():
     """Prevent Windows legacy code pages from crashing diagnostic output."""
@@ -6161,6 +6166,16 @@ def main():
     direct_capability = direct_v3_capability(exe)
     game_class = args.game.strip()
     max_players = max(2, int(args.max_players))
+    # Experimental and opt-in only. Run this strict Bio world/room gate before
+    # launching AFDEV so invalid bot counts cannot disturb other modes.
+    bio_bot_plan = plan_from_environment(
+        args.mode_id, game_class, map_name, max_players
+    )
+    if bio_bot_plan:
+        print(
+            "[AFDEV-BIO-BOT] One native Bio bot requested; no success will be "
+            "assumed until the original game actor/stock-client state proves it."
+        )
     startup_url = (direct_startup_url(map_name, game_class, max_players)
                    if direct_capability else None)
     child_environment = ctypes.create_unicode_buffer(
@@ -6968,6 +6983,50 @@ def main():
                         )
                 else:
                     print("[AFDEV-PROFILE] UIN-based login nicknames active; owner-only PRI rename skipped.")
+
+                if bio_bot_plan:
+                    # True-DS GameInfo is authoritative; the original engine
+                    # handles any spawn/AI behavior. Never forge ZONE users or
+                    # emulate movement. A missing NumPlayers reflection safely
+                    # skips native command dispatch.
+                    try:
+                        bio_authority = inspect_authority_world(
+                            pi.hProcess, pi.hThread, final_gworld
+                        )
+                        bot_probe = run_native_probe(
+                            bio_bot_plan,
+                            hproc=pi.hProcess,
+                            hthread=pi.hThread,
+                            authority=bio_authority,
+                            construct_fname=_pve_construct_fname,
+                            find_field=_pve_find_field,
+                            read_u32=read_u32,
+                            exec_command=lambda cmd: inject_exec_on_game_thread(
+                                pi.hProcess, pi.hThread, engine_ptr, log_ptr, cmd
+                            ),
+                            process_alive=process_alive,
+                        )
+                    except Exception as exc:
+                        bot_probe = {
+                            "status": "error",
+                            "confirmed_spawned_bots": 0,
+                            "error": f"{type(exc).__name__}: {exc}",
+                        }
+                        print(f"[AFDEV-BIO-BOT] Nonfatal probe error: {exc}")
+                    print(
+                        "[AFDEV-BIO-BOT] Result (NOT spawn proof): "
+                        + json.dumps(bot_probe, sort_keys=True)
+                    )
+                    if ready_file:
+                        probe_path = Path(str(ready_file) + ".bio-bot-probe.json")
+                        try:
+                            probe_path.write_text(
+                                json.dumps(bot_probe, indent=2, sort_keys=True) + "\n",
+                                encoding="utf-8",
+                            )
+                            print(f"[AFDEV-BIO-BOT] Report: {probe_path}")
+                        except OSError as exc:
+                            print(f"[AFDEV-BIO-BOT] Report write failed: {exc}")
 
                 print(
                     "[AFDEV-v41] Press Ctrl+C in this loader only when you "
