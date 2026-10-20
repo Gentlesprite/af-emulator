@@ -75,12 +75,14 @@ Commits on this branch add:
 
 ### First live Bio match test (the next required evidence)
 
-Use your own locally installed **Assault Fire PH v1.0.0.24** with the current branch and the normal existing AFDEV startup. In the administrator PowerShell process that starts the emulator, set:
+Use your own locally installed **Assault Fire PH v1.0.0.24** with the current branch and your usual **server-only** startup. The branch has no dependency on the one-click launcher. From the repository root, in the *same administrator PowerShell window* that starts the emulator:
 
 ```powershell
 $env:AF_BIO_BOT_COUNT = '1'
-.\START_ASSAULT_FIRE.ps1
+py -3.12 .\server\assaultfire_server_v143b.py --server-only
 ```
+
+If you normally use a differently named local wrapper or server script, keep your working `--server-only` command instead; the only required change is setting `AF_BIO_BOT_COUNT` **before** starting the backend. Do not set it in a separate terminal window or after startup. The ZONE server's DS spawner copies its process environment into the bridge, and the bridge copies that environment again into the AFDEV loader. The variable therefore reaches `afdev_bio_bot_probe.py` without any extra forwarding configuration.
 
 Choose a **Bio / Mutation (ModeId 516)** match on `Bio-Capital_4_Main` (MapId 39), preferably with room capacity at least 2. Join the match with a real client. Allow the native game to finish loading; the probe checks for the first real player via `GameInfo.NumPlayers` before attempting the command. This is not a request to test Hero Bio yet.
 
