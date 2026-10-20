@@ -140,6 +140,7 @@ class _Memory:
     last_seen: Dict[str, Tuple[Vec3, float]] = field(default_factory=dict)
     blocked_node: Optional[str] = None
     blocked_until: float = 0.0
+    last_waypoint: Optional[Vec3] = None
 
 
 class AdvancedBioBrain:
@@ -186,7 +187,10 @@ class AdvancedBioBrain:
         if bot.stuck:
             # Replan around the current route node temporarily; do not force
             # physics, move the player directly, or continuously retry a wall.
-            memory.blocked_node = graph.nearest(bot.position, 250)
+            memory.blocked_node = (
+                graph.nearest(memory.last_waypoint, 250)
+                if memory.last_waypoint is not None else None
+            )
             memory.blocked_until = now + 4
         blocked = (
             (memory.blocked_node,)
@@ -200,6 +204,7 @@ class AdvancedBioBrain:
             )
             if step is None:
                 return Intent(bot.bot_id, bot.role, "hold", "no_verified_route")
+            memory.last_waypoint = step
             return Intent(bot.bot_id, bot.role, "move", reason, target, step)
 
         target = self._choose_target(bot, memory, visible, now)
