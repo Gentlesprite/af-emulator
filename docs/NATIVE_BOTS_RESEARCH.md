@@ -187,3 +187,37 @@ The previous generic console `ADDBOTS` request is **removed** from this experime
 **Do not interpret ProcessEvent completion itself as bot creation.** It may still be prevented by Mutation-mode logic, missing Bio-compatible pawn/AI classes, bot roster configuration or round gating. No stock mode rules or installed game executable bytes are patched; this is a private AFDEV runtime-only opt-in, guarded by `AF_BIO_BOT_COUNT=1`.
 
 Offline validation completed: both modified modules and loader parse successfully, synthetic exact-build UFunction metadata passed, a deliberately incorrect parameter-size signature was rejected, the assembled x86 call stub matched the expected native ProcessEvent target, and the original dump was checked for the real UFunction layout. The direct native call **has not been executed on Windows**. The next step is exactly one local Bio match live test, with a strict stop if AFDEV crashes.
+
+## Direct native Bio AddBots experiment (next local live test)
+
+**Why the first probe did not spawn:** User-supplied `SESSION_READY.json.bio-bot-probe.json` showed `NumPlayers=1` before and after `UTGameEngine::Exec("ADDBOTS 1")` and no visible bot in the screenshot. It also established `GameInfo.AddBots=true` and `GameInfo.ServerAddBots=false`. The game engine returning `1` for a console command is not a proof of bot spawning or of dispatching `UTGame.AddBots`.
+
+**Original Windows AFDEV dump facts (read-only, 2026-10-21):**
+- `UTGame.AddBots` is an executable `UFunction`, flags `0x20202`, script length 162, one four-byte `IntProperty Num` parameter at `+0x00`, with the native UE3 script thunk `0x0048DB10`.
+- `TGPlayerController.AddBots` is a separate 22-byte script with the same parameter name/signature, so routing the command to the *right owner* matters.
+- `TGGame.AddBot` is a separate 63-byte script with parameters `BotName`, `bUseTeamIndex`, `TeamIndex`, and `BotUin` plus a return value. `TGRoundMatch.AddBot` has its own override.
+- `TGGame.CanAddBotInThisGameMode` has one `int ModeId` parameter and a Boolean return; whether Mutation mode 516 is permitted is **not established**.
+- `UObject::ProcessEvent` begins at `0x00483440`, has verified native entry bytes and returns with `ret 0x0C` at `0x00483849` in this exact PH build.
+- The live dump's `GameInfo.NumPlayers` `IntProperty` has memory offset `0x240`; `GameInfo.NumBots` has memory offset `0x244`. Both reflected offset values are read at **UProperty +0x60**. Older `af_objects_10024.json` metadata incorrectly claimed +0x68 for this property offset; the original dump resolves the discrepancy. Never infer a successful bot spawn from `NumPlayers` alone.
+
+**Branch implementation:** the opt-in one-bot probe now invokes `AddBots(1)` using `UObject::ProcessEvent` on the actual authoritative Bio `GameInfo` object, not `UTGameEngine::Exec`. It checks the exact PE instructions, `UFunction` vtable, reflected name, script flags, script length, native script thunk, parameter count/type/size/offset **before** setting any game thread context. Any mismatch fails closed and logs `native_addbots_signature_blocked`. The implementation observes both human and AI counters for three seconds after the call.
+
+**Remaining unknowns:** This is an actual native game-call *attempt*, not guaranteed successful bot spawning. If the game rejects Bio bots or lacks a valid bot identity/AI pawn, it may still spawn none. In the worst case a native ProcessEvent call can crash the isolated AFDEV process. Do not test on a production server.
+
+### Next isolated test
+
+Pull `feature/intelligent-match-bots` and launch your usual `assaultfire_serverv143.p --server-only` command from the **same PowerShell** that has `$env:AF_BIO_BOT_COUNT = '1'`. (Use the exact command/script you normally run; the project's branch uses `server/assaultfire_server_v143b.py`.) Choose **Mutation**, **Horror City** (map ID 39), at least two slots, and enter the match. This directly tests `TGBioGame.TGBioMatch` before Hero Mutation.
+
+Look for `BIO-BOT room=1 status=...` in the normal server console. The key results are `native_addbots_signature_blocked`, `native_addbots_no_counter_increase`, or `native_addbots_count_increased_unverified`. If the AFDEV process crashes, **stop the test**, collect its loader log and exit code, and disable `AF_BIO_BOT_COUNT`.
+
+Collect:
+```powershell
+$runtime = 'C:\Users\Admin\AppData\Local\Temp' # or your AF_DS_RUNTIME_DIR
+Get-ChildItem $runtime -Directory -Filter 'assaultfire-ds-*' |
+    Get-ChildItem -Recurse -File -Filter 'SESSION_READY.json.bio-bot-probe.json' |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1 |
+    ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }
+```
+
+Do not report a bot as working until it is visible to the retail client, controllable by its own server AI, can chase/shoot, and survives Bio infection and round-reset transitions.
