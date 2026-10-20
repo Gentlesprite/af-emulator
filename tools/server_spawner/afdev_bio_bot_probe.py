@@ -108,6 +108,7 @@ def run_native_probe(
     # chain, including the base Engine.GameInfo properties.
     names = (
         "NumPlayers",
+        "NumBots",
         "AddBot",
         "AddBots",
         "ServerAddBots",
@@ -118,7 +119,7 @@ def run_native_probe(
         fname = construct_fname(hproc, hthread, name)
         fld = find_field(hproc, game_class, fname)
         result["reflection"][name] = bool(fld)
-        if name == "NumPlayers":
+        if name in ("NumPlayers", "NumBots"):
             props[name] = fld
     counter = props.get("NumPlayers")
     if not counter or counter["array_dim"] != 1 or counter["element_size"] != 4:
@@ -128,8 +129,31 @@ def run_native_probe(
     if not 0x40 <= off < 0x4000 or off % 4:
         return checkpoint("num_players_offset_invalid")
 
+    # Unreal GameInfo can track native AI separately from connected humans.
+    # NumPlayers not changing after AddBots is NOT proof a bot did not spawn.
+    bots_counter = props.get("NumBots")
+    bots_off = None
+    if (
+        bots_counter
+        and bots_counter["array_dim"] == 1
+        and bots_counter["element_size"] == 4
+    ):
+        candidate = int(bots_counter["offset"])
+        if 0x40 <= candidate < 0x4000 and candidate % 4 == 0 and candidate != off:
+            bots_off = candidate
+
+    def native_bots_count():
+        if bots_off is None:
+            return None
+        value = int(read_u32(hproc, game_info + bots_off))
+        return value if 0 <= value <= 128 else None
+
     deadline = time.monotonic() + max(0.0, min(float(timeout), 120.0))
-    checkpoint("waiting_for_real_player", native_numplayers_offset=off)
+    checkpoint(
+        "waiting_for_real_player",
+        native_numplayers_offset=off,
+        native_numbots_offset=bots_off,
+    )
     last_players = None
     while time.monotonic() < deadline and process_alive(hproc):
         players = int(read_u32(hproc, game_info + off))
@@ -140,7 +164,11 @@ def run_native_probe(
         if players > 128:
             return checkpoint("invalid_native_player_count")
         if 1 <= players < plan.max_players:
-            checkpoint("real_player_observed", players_before=players)
+            checkpoint(
+                "real_player_observed",
+                players_before=players,
+                native_bots_before=native_bots_count(),
+            )
             break
         if players >= plan.max_players:
             return checkpoint("match_full")
@@ -167,28 +195,40 @@ def run_native_probe(
     )
     # Keep a bounded observation window for delayed changes to GameInfo.
     observations = []
-    for _ in range(8):
+    bot_observations = []
+    for _ in range(12):
         if not process_alive(hproc):
             break
         observations.append(int(read_u32(hproc, game_info + off)))
+        bot_observations.append(native_bots_count())
         time.sleep(0.25)
     players_after = observations[-1] if observations else None
+    bots_after = bot_observations[-1] if bot_observations else None
     count_increased = any(
         v > int(result["players_before"]) for v in observations
     )
+    bot_base = result.get("native_bots_before")
+    bots_increased = (
+        bot_base is not None
+        and any(v is not None and v > bot_base for v in bot_observations)
+    )
     status = (
-        "native_addbots_player_count_increased_unverified"
-        if count_increased else
-        "native_addbots_no_player_count_increase"
+        "native_addbots_count_increased_unverified"
+        if count_increased or bots_increased else
+        "native_addbots_no_counter_increase"
     )
     log(
         f"[AFDEV-BIO-BOT] Native AddBots result: status={status} "
-        f"players_before={result['players_before']} players_after={players_after}; "
-        "controller/pawn replication and mutation AI still need live proof"
+        f"players={result['players_before']}->{players_after} "
+        f"bots={bot_base}->{bots_after}; "
+        "actor/Pawn presence, replication and mutation AI still need live proof"
     )
     return checkpoint(
         status,
         players_after=players_after,
+        native_bots_after=bots_after,
+        native_bot_count_increased=bool(bots_increased),
         player_count_observations=observations,
+        bot_count_observations=bot_observations,
         native_player_count_increased=count_increased,
     )
