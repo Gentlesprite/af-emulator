@@ -17,6 +17,9 @@ ULEVEL_ACTORS = 0x3C
 UOBJECT_CLASS = 0x34
 UOBJECT_NAME = 0x2C
 USTRUCT_SUPER = 0x48
+USTRUCT_CHILDREN = 0x4C
+UFIELD_NEXT = 0x3C
+UPROPERTY_OFFSET = 0x60
 AI_CONTROLLER_TYPES = frozenset(("UTBot", "TGBot", "TGTeamBot"))
 MAX_ACTORS = 65536
 MAX_CLASS_CHAIN = 20
@@ -29,8 +32,7 @@ def _valid_ptr(address):
 
 
 def scan_native_bot_controllers(hproc, gworld, game_info, *,
-                                read_u32, read_remote, find_field,
-                                construct_fname):
+                                read_u32, read_remote):
     """Return observed native controller and Pawn identities; never imply AI works.
 
     All child pointers are untrusted even when supplied by the game. An
@@ -127,10 +129,34 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
             class_cache[clsptr] = answer
             return answer
 
-        pawn_name = construct_fname(hproc, "Pawn")
-        if not isinstance(pawn_name, tuple) or len(pawn_name) != 2:
-            result["status"] = "pawn_fname_unavailable"
-            return result
+        def find_pawn_offset(cls):
+            # Walk native UClass metadata with ReadProcessMemory only. Calling
+            # a live FName constructor would inject another UE3 game-thread
+            # trampoline and make this census no longer read-only.
+            owner = cls
+            owners_seen = set()
+            for _ in range(MAX_CLASS_CHAIN):
+                if not _valid_ptr(owner) or owner in owners_seen:
+                    break
+                owners_seen.add(owner)
+                field = safe_u(owner + USTRUCT_CHILDREN)
+                fields_seen = set()
+                for _ in range(4096):
+                    if not _valid_ptr(field) or field in fields_seen:
+                        break
+                    fields_seen.add(field)
+                    if class_name(field) == "Pawn":
+                        propclass = safe_u(field + UOBJECT_CLASS)
+                        if class_name(propclass) == "ObjectProperty":
+                            size = safe_u(field + 0x44)
+                            dim = safe_u(field + 0x40)
+                            offset = safe_u(field + UPROPERTY_OFFSET)
+                            if (size, dim) == (4, 1) and offset is not None:
+                                if 0x40 <= offset < 0x4000 and offset % 4 == 0:
+                                    return offset
+                    field = safe_u(field + UFIELD_NEXT)
+                owner = safe_u(owner + USTRUCT_SUPER)
+            return None
 
         for actor in actors:
             if not _valid_ptr(actor):
@@ -143,15 +169,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 continue
             result["recognized_bot_controllers"] += 1
             if cls not in bot_pawn_fields:
-                try:
-                    prop = find_field(hproc, cls, pawn_name)
-                    if prop and prop.get("array_dim") == 1 and prop.get("element_size") == 4:
-                        offset = int(prop["offset"])
-                        bot_pawn_fields[cls] = offset if 0x40 <= offset < 0x4000 and offset % 4 == 0 else None
-                    else:
-                        bot_pawn_fields[cls] = None
-                except (OSError, ValueError, RuntimeError, TypeError):
-                    bot_pawn_fields[cls] = None
+                bot_pawn_fields[cls] = find_pawn_offset(cls)
             offset = bot_pawn_fields[cls]
             pawn = safe_u(actor + offset) if offset is not None else None
             if _valid_ptr(pawn):
