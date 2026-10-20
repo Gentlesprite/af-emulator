@@ -20,9 +20,11 @@ from typing import Any, Mapping
 try:
     from .afdev_bio_ai_brain import AdvancedBioBrain, Observation
     from .afdev_bio_ai_nav import NavGraph
+    from .afdev_bio_ai_actuator_gate import validate_intents
 except ImportError:
     from afdev_bio_ai_brain import AdvancedBioBrain, Observation
     from afdev_bio_ai_nav import NavGraph
+    from afdev_bio_ai_actuator_gate import validate_intents
 
 
 GAME_CLASSES = {
@@ -103,8 +105,7 @@ class BioIntentPlanner:
             ).to_dict()
             for bot in sorted(bots, key=lambda x: x.bot_id)
         ]
-        self.last_frame = frame
-        return {
+        proposed = {
             "schema": 1,
             "source": "AF_BIO_AI_PYTHON",
             "instance_id": instance,
@@ -116,6 +117,14 @@ class BioIntentPlanner:
             "native_actuator_attached": False,
             "intents": intents,
         }
+        # Fail closed before publishing anything that might be consumed by a
+        # future native bridge. The *native* side must validate everything
+        # again against the current actual UE3 state.
+        proposed["intents"] = validate_intents(
+            data, proposed, observations=bots, graph=graph
+        )
+        self.last_frame = frame
+        return proposed
 
 
 def load_snapshot(path: Path) -> dict:
