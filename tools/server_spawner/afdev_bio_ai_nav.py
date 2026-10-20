@@ -148,29 +148,35 @@ class NavGraph:
 
     def find_defense(self, current: Vec3, dangers: Sequence[Vec3], *,
                      teammates: Sequence[Vec3] = ()) -> Optional[Vec3]:
-        """Choose a reachable cover location, not an arbitrary world coordinate."""
+        """Score safe nodes reachable by one bounded shortest-path search."""
         start = self.nearest(current)
         if start is None:
             return None
-        scored = []
-        for node in self.nodes.values():
-            route = self.path(start, node.node_id, avoid_exposed=True)
-            if not route:
+        queue: list[tuple[float, str]] = [(0.0, start)]
+        costs = {start: 0.0}
+        while queue:
+            cost, now = heappop(queue)
+            if cost > costs[now]:
                 continue
-            nearest_danger = min((dist(node.position, x) for x in dangers), default=1500.0)
+            for edge in self.edges[now]:
+                expense = edge.cost * (1.7 if edge.exposed else 1)
+                next_cost = cost + expense
+                if next_cost < costs.get(edge.dest, float("inf")):
+                    costs[edge.dest] = next_cost
+                    heappush(queue, (next_cost, edge.dest))
+        scored = []
+        for node_id, walk in costs.items():
+            node = self.nodes[node_id]
+            nearest_danger = min(
+                (dist(node.position, x) for x in dangers), default=1500.0
+            )
             group_distance = min(
                 (dist(node.position, t) for t in teammates), default=350.0
             )
-            walk = sum(
-                dist(self.nodes[a].position, self.nodes[b].position)
-                for a, b in zip(route, route[1:])
-            )
-            # Prefer defensible terrain and spacing from infected without
-            # fleeing across the entire map or abandoning allies.
             score = (
                 node.cover * 480.0 + (170 if node.elevated else 0)
                 + min(nearest_danger, 1500.0) * 0.45
                 - min(group_distance, 1200.0) * 0.25 - walk * 0.35
             )
-            scored.append((-score, node.node_id, node.position))
+            scored.append((-score, node_id, node.position))
         return min(scored)[2] if scored else None
