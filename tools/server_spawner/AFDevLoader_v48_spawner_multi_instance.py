@@ -36,11 +36,13 @@ try:
     from .afdev_bio_direct_spawn import (
         inspect_bio_addbots, build_addbots_trampoline,
     )
+    from .afdev_bio_native_census import scan_native_bot_controllers
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
         inspect_bio_addbots, build_addbots_trampoline,
     )
+    from afdev_bio_native_census import scan_native_bot_controllers
 
 
 def _configure_utf8_stdio():
@@ -7132,6 +7134,16 @@ def main():
                                 )
                             ),
                             process_alive=process_alive,
+                            census_bots=lambda: scan_native_bot_controllers(
+                                pi.hProcess, final_gworld,
+                                int(bio_authority.get("game_info") or 0),
+                                read_u32=read_u32,
+                                read_remote=read_remote,
+                                find_field=_pve_find_field,
+                                construct_fname=lambda proc, name: (
+                                    _pve_construct_fname(proc, pi.hThread, name)
+                                ),
+                            ),
                             publish=publish_bio_probe,
                         )
                     except Exception as exc:
