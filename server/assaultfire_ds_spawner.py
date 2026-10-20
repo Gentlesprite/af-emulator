@@ -1248,6 +1248,20 @@ class DedicatedServerSpawner:
     def _monitor_bridge(self, allocation: DSAllocation) -> None:
         paths = self._instance_paths(allocation)
         last_state = None
+        last_bio_bot_snapshot = None
+        bio_bot_report = Path(str(paths["ready_file"]) + ".bio-bot-probe.json")
+        watch_bio_bots = (
+            allocation.mode_id in (0x00000204, 0x00000209)
+            and os.environ.get("AF_BIO_BOT_COUNT", "0").strip() == "1"
+        )
+        if watch_bio_bots:
+            self._log(
+                f"BIO-BOT room={allocation.room_id} enabled count=1 "
+                f"mode=0x{allocation.mode_id:04X} "
+                f"map={allocation.map_name!r}; "
+                f"watch={bio_bot_report}; "
+                "native spawn remains unverified"
+            )
         while True:
             with self._lock:
                 current = self._allocations.get(allocation.room_id)
@@ -1357,6 +1371,26 @@ class DedicatedServerSpawner:
                         self._log(f"room={allocation.room_id} lazy AFDEV FAILED: {detail}")
                         return
                     last_state = state
+            if watch_bio_bots:
+                snapshot = self._read_json(bio_bot_report)
+                if snapshot:
+                    token = (
+                        snapshot.get("status"),
+                        snapshot.get("observed_native_players"),
+                        snapshot.get("players_before"),
+                        snapshot.get("players_after"),
+                        snapshot.get("error"),
+                    )
+                    if token != last_bio_bot_snapshot:
+                        last_bio_bot_snapshot = token
+                        status = str(snapshot.get("status") or "unknown")
+                        observed = snapshot.get("observed_native_players", "?")
+                        self._log(
+                            f"BIO-BOT room={allocation.room_id} status={status} "
+                            f"native_players={observed} "
+                            f"confirmed_spawned={int(snapshot.get('confirmed_spawned_bots') or 0)} "
+                            f"report={bio_bot_report}"
+                        )
             time.sleep(0.10)
 
     def register_room_player(self, room_id: int, uin: int) -> dict:
