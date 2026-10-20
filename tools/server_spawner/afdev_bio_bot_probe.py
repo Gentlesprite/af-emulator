@@ -203,7 +203,12 @@ def run_native_probe(
     except ValueError as exc:
         log(f"[AFDEV-BIO-BOT] Native function preflight BLOCKED: {exc}")
         return checkpoint("native_addbots_signature_blocked", reason=str(exc))
-    checkpoint("native_process_event_completed_unverified", native_call=native)
+    immediate_census = safe_census()
+    checkpoint(
+        "native_process_event_completed_unverified",
+        native_call=native,
+        native_census_immediate=immediate_census,
+    )
     log(
         "[AFDEV-BIO-BOT] GameInfo.AddBots(1) ProcessEvent returned. "
         "Actual bot spawning, replication and infection remain unverified."
@@ -222,11 +227,24 @@ def run_native_probe(
     after_census = safe_census()
     prev_pawns = int(baseline_census.get("possessed_bot_pawns", 0))
     current_pawns = int(after_census.get("possessed_bot_pawns", 0))
+    snapshots = (immediate_census, after_census)
+    completed = [
+        snap for snap in snapshots
+        if snap.get("status") == "native_actor_census_completed"
+    ]
     observed_new_native_pawns = (
-        max(0, current_pawns - prev_pawns)
+        max(0, max(int(snap["possessed_bot_pawns"]) for snap in completed) - prev_pawns)
         if baseline_census.get("status") == "native_actor_census_completed"
-        and after_census.get("status") == "native_actor_census_completed"
-        else 0
+        and completed else 0
+    )
+    observed_new_controllers = (
+        max(
+            0,
+            max(int(snap["recognized_bot_controllers"]) for snap in completed)
+            - int(baseline_census["recognized_bot_controllers"])
+        )
+        if baseline_census.get("status") == "native_actor_census_completed"
+        and completed else 0
     )
     count_increased = any(
         v > int(result["players_before"]) for v in observations
@@ -253,6 +271,7 @@ def run_native_probe(
         native_bots_after=bots_after,
         native_bot_count_increased=bool(bots_increased),
         native_census_after=after_census,
+        new_native_bot_controllers_observed=observed_new_controllers,
         new_possessed_native_bot_pawns_observed=observed_new_native_pawns,
         player_count_observations=observations,
         bot_count_observations=bot_observations,
