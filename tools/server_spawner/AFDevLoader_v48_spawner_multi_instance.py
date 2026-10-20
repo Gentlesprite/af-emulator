@@ -33,8 +33,14 @@ import json
 
 try:
     from .afdev_bio_bot_probe import plan_from_environment, run_native_probe
+    from .afdev_bio_direct_spawn import (
+        inspect_bio_addbots, build_addbots_trampoline,
+    )
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
+    from afdev_bio_direct_spawn import (
+        inspect_bio_addbots, build_addbots_trampoline,
+    )
 
 
 def _configure_utf8_stdio():
@@ -5949,6 +5955,94 @@ def verify_direct_startup_world(hproc, hthread, gworld, authority,
           f"game={game_class!r}; native URL consumed; second OPEN skipped.")
 
 
+def invoke_verified_bio_addbots_on_game_thread(hproc, hthread, game_info):
+    """Call one stock Bio GameInfo.AddBots(1) through verified UE3 ProcessEvent.
+
+    This exact-build gate reads the original native ProcessEvent entry/return
+    bytes and the reflected AddBots UFunction plus its one-int argument.
+    A mismatch prevents any native call. Nothing is patched on disk.
+    """
+    signature = inspect_bio_addbots(
+        hproc, game_info,
+        read_u32=read_u32,
+        read_remote=read_remote,
+        construct_fname=lambda proc, _thread, name: _pve_construct_fname(
+            proc, hthread, name
+        ),
+        find_field=_pve_find_field,
+    )
+    print(
+        "[AFDEV-BIO-BOT] Verified GameInfo.AddBots native signature: "
+        + json.dumps(signature, sort_keys=True),
+        flush=True,
+    )
+    remote = kernel32.VirtualAllocEx(
+        hproc, None, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE
+    )
+    if not remote:
+        winerr("VirtualAllocEx(Bio native AddBots)")
+    remote = int(ctypes.cast(remote, ctypes.c_void_p).value)
+    param_ptr = remote + 0x100
+    done_ptr = remote + 0x200
+    code_ptr = remote + 0x500
+    write_remote(hproc, param_ptr, struct.pack("<I", 1))
+    write_remote(hproc, done_ptr, struct.pack("<I", 0))
+    suspended = False
+    prev = kernel32.SuspendThread(hthread)
+    if prev == 0xFFFFFFFF:
+        winerr("SuspendThread(Bio AddBots)")
+    suspended = True
+    try:
+        if prev != 0:
+            # No attempt to take over an already-suspended thread.
+            raise ValueError(
+                "Game thread is already suspended; cannot safely invoke AddBots"
+            )
+        ctx = WOW64_CONTEXT()
+        ctx.ContextFlags = WOW64_CONTEXT_FULL
+        if not kernel32.Wow64GetThreadContext(
+            hthread, ctypes.byref(ctx)
+        ):
+            winerr("Wow64GetThreadContext(Bio AddBots)")
+        code = build_addbots_trampoline(
+            int(game_info), int(signature["function"]), param_ptr,
+            done_ptr, int(ctx.Eip),
+        )
+        write_remote(hproc, code_ptr, code)
+        ctx.Eip = code_ptr
+        if not kernel32.Wow64SetThreadContext(
+            hthread, ctypes.byref(ctx)
+        ):
+            winerr("Wow64SetThreadContext(Bio AddBots)")
+        if kernel32.ResumeThread(hthread) == 0xFFFFFFFF:
+            winerr("ResumeThread(Bio AddBots)")
+        suspended = False
+
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            if not process_alive(hproc):
+                raise RuntimeError("AFDEV stopped during native AddBots invocation")
+            if read_u32(hproc, done_ptr) == 1:
+                # The game thread returns to its previous instruction after
+                # setting done=1. Keep this allocation alive, like the
+                # already-validated engine Exec trampoline.
+                return {
+                    "dispatch": "GameInfo.UObject.ProcessEvent",
+                    "original_addbots_function": True,
+                    "function_flags": int(signature["function_flags"]),
+                    "parms_size": int(signature["parms_size"]),
+                    "trampoline_completed": True,
+                    "confirmed_spawned_bots": 0,
+                }
+            time.sleep(0.02)
+        raise RuntimeError(
+            "Native GameInfo.AddBots ProcessEvent did not return within 15 seconds"
+        )
+    finally:
+        if suspended:
+            kernel32.ResumeThread(hthread)
+
+
 def main():
     if os.name != "nt":
         raise SystemExit("Windows only.")
@@ -7032,8 +7126,10 @@ def main():
                             construct_fname=_pve_construct_fname,
                             find_field=_pve_find_field,
                             read_u32=read_u32,
-                            exec_command=lambda cmd: inject_exec_on_game_thread(
-                                pi.hProcess, pi.hThread, engine_ptr, log_ptr, cmd
+                            invoke_addbots=lambda game_info: (
+                                invoke_verified_bio_addbots_on_game_thread(
+                                    pi.hProcess, pi.hThread, game_info
+                                )
                             ),
                             process_alive=process_alive,
                             publish=publish_bio_probe,
