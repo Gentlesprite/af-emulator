@@ -59,6 +59,16 @@ def inspect_bio_addbots(hproc, game_info, *, read_u32, read_remote, construct_fn
         raise BioBotPreflightError("reflected AddBots UFunction name differs")
     parms_size = struct.unpack_from("<H", raw, UFUNCTION_PARMS_SIZE_OFF)[0]
     flags = struct.unpack_from("<I", raw, UFUNCTION_FLAGS_OFF)[0]
+    script_len = struct.unpack_from("<I", raw, 0x58)[0]
+    script_thunk = struct.unpack_from("<I", raw, 0xC8)[0]
+    # The user's captured UTGame.AddBots has flags 0x20202, 162 bytes of
+    # executable UnrealScript and the stock generic script native thunk.
+    # Do not dispatch an abstract declaration or an unrecognized handler.
+    if not (flags & 0x2) or script_len < 16 or script_thunk != 0x0048DB10:
+        raise BioBotPreflightError(
+            f"unrecognized AddBots script binding flags=0x{flags:X} "
+            f"size={script_len} thunk=0x{script_thunk:08X}"
+        )
     if parms_size != 4:
         raise BioBotPreflightError(
             f"AddBots parameters are {parms_size} bytes rather than one int"
@@ -97,6 +107,7 @@ def inspect_bio_addbots(hproc, game_info, *, read_u32, read_remote, construct_fn
     return {
         "function": function,
         "function_flags": flags,
+        "script_length": script_len,
         "parms_size": parms_size,
         "parameter_count": param_count,
         "calling_convention": "PH UObject::ProcessEvent(thiscall; ret 0x0C)",
