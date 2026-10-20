@@ -137,17 +137,45 @@ def from_environment():
         return None
 
 
-def capture_pipe(pipe, store, session_id, room_id, uin, source, tail=None):
-    """Continuously drain a binary child pipe; never buffer an unlimited line."""
+def capture_pipe(pipe, store, session_id, room_id, uin, source, tail=None,
+                 tee_path=None, tee_max_bytes=4 * 1024 * 1024):
+    """Drain a child stream into bounded SQLite and, optionally, a bounded file.
+
+    The file tee matters for live AFDEV investigation: when SQLite diagnostics
+    are enabled, the bridge captures stdout as PIPE rather than creating its
+    normal loader.log. The tee restores that file without disabling SQLite.
+    Rotation truncates only the dedicated log, never game or account data.
+    """
     tail = tail if tail is not None else deque(maxlen=14)
+
     def drain():
         continuation_level = None
         traceback_active = False
+        writer = None
+        path = Path(tee_path) if tee_path else None
+        if path is not None:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                writer = path.open('ab', buffering=0)
+            except OSError:
+                writer = None
         try:
             while True:
                 chunk = pipe.readline(4097)
                 if not chunk:
                     break
+                if writer is not None:
+                    try:
+                        if writer.tell() + len(chunk) > max(4097, int(tee_max_bytes)):
+                            writer.close()
+                            writer = path.open('wb', buffering=0)
+                        writer.write(chunk)
+                    except OSError:
+                        try:
+                            writer.close()
+                        except OSError:
+                            pass
+                        writer = None
                 line = chunk.decode('utf-8', errors='replace').rstrip('\r\n')
                 tail.append(line[-4096:])
                 if line.startswith('Traceback ('):
@@ -160,7 +188,13 @@ def capture_pipe(pipe, store, session_id, room_id, uin, source, tail=None):
                 if traceback_active and line and not line[0].isspace() and not line.startswith('Traceback ('):
                     traceback_active = False
         finally:
+            if writer is not None:
+                try:
+                    writer.close()
+                except OSError:
+                    pass
             pipe.close()
+
     thread = threading.Thread(target=drain, name=f'ds-diagnostics-{source}', daemon=True)
     thread.start()
     return thread
