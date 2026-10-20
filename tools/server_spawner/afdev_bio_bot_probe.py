@@ -66,6 +66,7 @@ def run_native_probe(
     exec_command,
     process_alive,
     log=print,
+    publish=None,
     timeout=55.0,
 ):
     """Wait for a real player, then make one unverified native ADD BOTS request.
@@ -83,14 +84,25 @@ def run_native_probe(
         "reflection": {},
     }
 
+    def checkpoint(status, **values):
+        result.update(values)
+        result["status"] = status
+        if publish is not None:
+            publish(dict(result))
+        return result
+
+    checkpoint("checking_authoritative_game_info")
+    log(
+        "[AFDEV-BIO-BOT] Starting opt-in Bio probe: "
+        f"mode=0x{plan.mode_id:04X} game={plan.game_class} "
+        f"map={plan.map_name} requested={plan.requested_bots}"
+    )
     game_info = int(authority.get("game_info") or 0)
     if not game_info:
-        result["status"] = "missing_game_info"
-        return result
+        return checkpoint("missing_game_info")
     game_class = read_u32(hproc, game_info + 0x34)
     if not game_class:
-        result["status"] = "missing_game_class"
-        return result
+        return checkpoint("missing_game_class")
 
     # Existing PH reflection helpers traverse the full class inheritance
     # chain, including the base Engine.GameInfo properties.
@@ -111,46 +123,49 @@ def run_native_probe(
     counter = props.get("NumPlayers")
     if not counter or counter["array_dim"] != 1 or counter["element_size"] != 4:
         log("[AFDEV-BIO-BOT] NumPlayers not reflected as a scalar int; no spawn request")
-        result["status"] = "num_players_unverified"
-        return result
+        return checkpoint("num_players_unverified")
     off = int(counter["offset"])
     if not 0x40 <= off < 0x4000 or off % 4:
-        result["status"] = "num_players_offset_invalid"
-        return result
+        return checkpoint("num_players_offset_invalid")
 
     deadline = time.monotonic() + max(0.0, min(float(timeout), 120.0))
+    checkpoint("waiting_for_real_player", native_numplayers_offset=off)
     last_players = None
     while time.monotonic() < deadline and process_alive(hproc):
         players = int(read_u32(hproc, game_info + off))
         if players != last_players:
             log(f"[AFDEV-BIO-BOT] Native GameInfo.NumPlayers={players}")
             last_players = players
+            checkpoint("waiting_for_real_player", observed_native_players=players)
+        if players > 128:
+            return checkpoint("invalid_native_player_count")
         if 1 <= players < plan.max_players:
-            result["players_before"] = players
+            checkpoint("real_player_observed", players_before=players)
             break
         if players >= plan.max_players:
-            result["status"] = "match_full"
-            return result
+            return checkpoint("match_full")
         time.sleep(0.3)
     else:
-        result["status"] = "waiting_for_real_player_timed_out"
-        return result
+        return checkpoint("waiting_for_real_player_timed_out")
 
     # GETALL is a diagnostic read of the stock UObject registry. It may be
     # unhandled or have no entries; either outcome is evidence, not failure.
     # The engine may not route ADDBOTS to GameInfo in true dedicated mode.
     # This is deliberately a *single* opt-in request, not a repeated retry.
+    checkpoint("native_command_preflight")
     log("[AFDEV-BIO-BOT] Querying stock UTBot pawn references before native request")
     before = exec_command("GETALL TGBot Pawn")
     log("[AFDEV-BIO-BOT] Requesting ADDBOTS 1 through native GameEngine::Exec")
+    checkpoint("dispatching_native_addbots")
     command_result = exec_command("ADDBOTS 1")
     log(f"[AFDEV-BIO-BOT] ADDBOTS returned {command_result!r}; spawn NOT verified")
     time.sleep(1.0)
     after = exec_command("GETALL TGBot Pawn")
-    result.update({
-        "status": "native_command_sent_unverified",
+    players_after = int(read_u32(hproc, game_info + off))
+    return checkpoint("native_command_sent_unverified",
+        players_after=players_after,
+        native_player_count_increased=players_after > int(result["players_before"]),
         "console_result": command_result,
         "getall_before_result": before,
-        "getall_after_result": after,
-    })
-    return result
+        getall_after_result=after,
+    )
