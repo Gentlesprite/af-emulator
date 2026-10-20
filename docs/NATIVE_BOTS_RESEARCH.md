@@ -221,3 +221,20 @@ Get-ChildItem $runtime -Directory -Filter 'assaultfire-ds-*' |
 ```
 
 Do not report a bot as working until it is visible to the retail client, controllable by its own server AI, can chase/shoot, and survives Bio infection and round-reset transitions.
+
+## Advanced hybrid AI milestone — October 21, 2026
+
+**Chosen strategy:** Advanced tactical AI in Python, while the original AFDEV dedicated-server runtime owns bot controllers, pawn movement, navigation validity, weapons, infection, hit detection, and UE3 actor replication. This remains experimental on `feature/intelligent-match-bots`, and no changes are intended for stable `main` until live validation.
+
+The following branch-only modules are now available:
+
+- `tools/server_spawner/afdev_bio_ai_nav.py`: bounded graph routing, exposed-edge avoidance, verified-waypoint selection, defensive cover/elevation scoring and stuck-route replan.
+- `tools/server_spawner/afdev_bio_ai_brain.py`: human defense and shooting decisions, zombie pursuit/melee, target memory, reaction timing, ally spacing, and infection/round role-memory reset.
+- `tools/server_spawner/afdev_bio_ai_worker.py`: strict per-room native-observation JSON reader to short-lived typed action-intent JSON writer. It verifies mode/game class, map family, bounded native bot identities and navigation data, and rejects stale frames. **Its output is deliberately `PLANNED_NOT_APPLIED`.**
+- `docs/BIO_AI_PROTOCOL.md`: native observer / Python planner / native actuator contract with sample JSON and precise test boundary.
+
+**Verified offline only:** Parser checks; a small synthetic human-to-zombie transition; separate human fire and zombie chase/melee planning; rejection of a mismatched native controller identity; valid one-shot CLI output; alternate waypoint selected after a reported stuck route; last-seen location expires rather than tracking a hidden survivor; stale-frame rejection. These are controlled synthetic observations, *not* in-game behavior proof.
+
+**Still blocked pending live native evidence:** Neither a real AFDEV bot pawn nor its controller identity has been verified. No verified navigation/LOS telemetry exporter or UE3 actuator yet exists. The Python AI does not move, shoot, or infect within the real game, and cannot replace the native `AddBots` spawn gate.
+
+**Next required live check:** Pull the feature branch, set `AF_BIO_BOT_COUNT=1`, start the user's regular `--server-only` emulator, enter **Mutation / Horror City (mode 516, map 39)**, and capture `BIO-BOT` statuses plus the per-room `SESSION_READY.json.bio-bot-probe.json`. Check *both* `NumPlayers` and `NumBots`, and whether a genuine UE3 controller/pawn appears on the retail client. Do not run the new Python sidecar against the live process at this stage. Stop immediately if AFDEV crashes; collect its log instead of retrying.
