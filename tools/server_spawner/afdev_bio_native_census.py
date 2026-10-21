@@ -335,6 +335,26 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 state["bag_id"] = None
             return state
 
+        def actor_location(actor, cls):
+            """Read-only native Actor.Location for spawn-distance diagnostics.
+
+            An arbitrary first TGBioZombieStart is not equivalent to the
+            original ChoosePlayerStart for the current team/round. Capture
+            real positions without teleporting or editing the actor.
+            """
+            field = reflected_field(cls, "Location", "StructProperty", 12)
+            if field is None:
+                return None
+            try:
+                coords = struct.unpack(
+                    "<fff", read_remote(hproc, actor + field[0], 12)
+                )
+                if not all(abs(x) < 10000000 for x in coords):
+                    return None
+                return [round(x, 2) for x in coords]
+            except (OSError, ValueError, RuntimeError, struct.error):
+                return None
+
         def actor_lifecycle_fields(actor, cls):
             """Read validated original UE3 Actor death/destruction state."""
             if not _valid_ptr(actor) or not _valid_ptr(cls):
@@ -499,6 +519,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                     environment["player_start_examples"].append({
                         "actor": f"0x{actor:08X}",
                         "class": class_name(cls),
+                        "location": actor_location(actor, cls),
                     })
             if derives_from(cls, "Pawn"):
                 environment["pawn_actor_count"] += 1
@@ -537,6 +558,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                     environment["pawn_examples"].append({
                         "pawn": f"0x{actor:08X}",
                         "class": class_name(cls),
+                        "location": actor_location(actor, cls),
                         "lifecycle": actor_lifecycle_fields(actor, cls),
                         "controller_property_offset": owner_off,
                         "controller_raw_pointer": (
