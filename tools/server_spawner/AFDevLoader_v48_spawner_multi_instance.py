@@ -6446,6 +6446,14 @@ def main():
             "AF_BIO_PC_ZOMBIE_REVIVE_PROBE=1 for authoritative "
             "natural mutant-death observation"
         )
+    if bio_original_base_restart_enabled and (
+        bio_pc_weapon_enabled or bio_round_respawn_enabled
+    ):
+        raise SystemExit(
+            "Isolate the unverified native mutant base-restart experiment: "
+            "set AF_BIO_PC_WEAPON_BOOTSTRAP=0 and "
+            "AF_BIO_PC_ROUND_RESPAWN_PROBE=0 first"
+        )
     if bio_zombie_revive_enabled and not (
         bio_controller_probe_enabled and bio_controller_pawn_enabled
     ):
