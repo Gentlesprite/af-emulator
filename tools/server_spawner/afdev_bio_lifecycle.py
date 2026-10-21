@@ -1,0 +1,195 @@
+"""Read-only time series for a genuine Bio bot that appears and disappears.
+
+The native AFDEV loader already owns a PROCESS_VM_READ handle. We sample its
+existing authoritative actor census rather than injecting UE3 functions,
+changing inventory, forcing respawns, or inventing authenticated players.
+Snapshots are written under gitignored repository runtime/ and survive room
+TEMP cleanup. Sampling ends after two minutes or when AFDEV exits.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+SAMPLE_OFFSETS = (0, 1, 2, 4, 7, 11, 16, 22, 30, 45, 60, 90, 120)
+
+
+def _identifier(text):
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", str(text))[:72]
+
+
+class BioLifecycleRecorder:
+    """Bounded passive observer: start -> samples -> final report."""
+
+    def __init__(
+        self, *, repo_root, instance_id, pid, game_info, mode_id,
+        scan, read_counts, now=None, clock=None,
+    ):
+        if mode_id != 516 or type(pid) is not int or pid < 1:
+            raise ValueError("lifecycle recorder requires an active Bio 516 PID")
+        self.clock = clock or time.monotonic
+        self.now = now or (lambda: datetime.now(timezone.utc).isoformat())
+        self.start = self.clock()
+        self.scan = scan
+        self.read_counts = read_counts
+        self.index = 0
+        self.previous = None
+        self.finished = False
+        dest = Path(repo_root) / "runtime" / "bio-bot-captures"
+        dest.mkdir(parents=True, exist_ok=True)
+        self.path = dest / (
+            "BIO_LIFECYCLE_%s_PID%d_%s.json" % (
+                _identifier(instance_id), pid,
+                datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f"),
+            )
+        )
+        self.record = {
+            "schema": 1,
+            "source": "AFDEV_PASSIVE_BIO_LIFECYCLE",
+            "instance_id": str(instance_id),
+            "pid": pid,
+            "game_info": f"0x{game_info:08X}",
+            "mode_id": mode_id,
+            "created_utc": self.now(),
+            "status": "monitoring",
+            "sampling_seconds": list(SAMPLE_OFFSETS),
+            "samples": [],
+            "events": [],
+            "notes": [
+                "Only process memory reads; neither native UE3 calls nor bot AI control.",
+                "Actor absence does not independently prove a server kick or client disconnect.",
+                "A pawn with a weapon pointer does not prove usable shooting.",
+            ],
+        }
+        self._persist()
+
+    def _persist(self):
+        path = self.path.with_suffix(".json.tmp")
+        try:
+            path.write_text(
+                json.dumps(self.record, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            os.replace(path, self.path)
+        finally:
+            path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _condense(native, counts, elapsed):
+        if not isinstance(native, dict):
+            raise ValueError("invalid native actor census response")
+        bots = []
+        for entry in native.get("bot_controllers", [])[:4]:
+            pawnptr = entry.get("pawn")
+            pawns = native.get("spawn_environment", {}).get("pawn_examples", [])
+            attached = next((pawn for pawn in pawns if pawn.get("pawn") == pawnptr), None)
+            flags = entry.get("pri_raw_boolean_fields", {})
+            bots.append({
+                "controller": entry.get("controller"),
+                "class": entry.get("class"),
+                "pawn": pawnptr,
+                "pawn_status": entry.get("pawn_status"),
+                "pawn_in_actor_array": entry.get("pawn_in_active_actor_array"),
+                "pri": entry.get("pri_pointer"),
+                "dead": flags.get("bDead", {}).get("value"),
+                "bot": flags.get("bBot", {}).get("value"),
+                "equipment_count": entry.get("pri_loadout", {}).get("count"),
+                "weapon_pointer": attached.get("weapon_pointer") if attached else None,
+                "weapon_class": attached.get("weapon_class") if attached else None,
+                "inventory_manager_class": attached.get("inventory_manager_class") if attached else None,
+                "pawn_controller": attached.get("controller_raw_pointer") if attached else None,
+            })
+        env = native.get("spawn_environment", {})
+        return {
+            "elapsed_s": round(elapsed, 3),
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "census_status": native.get("status"),
+            "census_error": native.get("reason"),
+            "actor_count": native.get("actor_count"),
+            "native_num_bots": counts.get("num_bots"),
+            "native_num_players": counts.get("num_players"),
+            "bot_controller_count": native.get("recognized_bot_controllers"),
+            "possessed_bot_pawns": native.get("possessed_bot_pawns"),
+            "all_pawn_count": env.get("pawn_actor_count"),
+            "unpossessed_pawn_count": env.get("unpossessed_pawn_count"),
+            "bot_controllers": bots,
+        }
+
+    def _events(self, previous, current):
+        if previous is None:
+            return []
+        if previous.get("census_status") != "native_actor_census_completed":
+            return []
+        if current.get("census_status") != "native_actor_census_completed":
+            return []
+        event_types = []
+        p = {b["controller"]: b for b in previous["bot_controllers"]}
+        c = {b["controller"]: b for b in current["bot_controllers"]}
+        for controller in sorted(p.keys() - c.keys()):
+            event_types.append(("controller_disappeared", controller))
+        for controller in sorted(c.keys() - p.keys()):
+            event_types.append(("controller_appeared", controller))
+        for controller in sorted(p.keys() & c.keys()):
+            before, after = p[controller], c[controller]
+            for field, name in [
+                ("pawn", "pawn_pointer_changed"),
+                ("dead", "pri_dead_flag_changed"),
+                ("weapon_pointer", "weapon_pointer_changed"),
+                ("inventory_manager_class", "inventory_manager_changed"),
+                ("pawn_in_actor_array", "pawn_actor_membership_changed"),
+            ]:
+                if before.get(field) != after.get(field):
+                    event_types.append((name, controller))
+        if previous.get("native_num_bots") != current.get("native_num_bots"):
+            event_types.append(("num_bots_changed", None))
+        return [
+            {
+                "elapsed_s": current["elapsed_s"],
+                "event": name,
+                "controller": controller,
+            }
+            for name, controller in event_types
+        ]
+
+    def poll(self):
+        """Poll at most one due sample per loader iteration; no UE3 writes."""
+        if self.finished or self.index >= len(SAMPLE_OFFSETS):
+            return False
+        elapsed = self.clock() - self.start
+        if elapsed < SAMPLE_OFFSETS[self.index]:
+            return False
+        try:
+            census = self.scan()
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            census = {
+                "status": "native_actor_scan_unavailable",
+                "reason": f"{type(exc).__name__}: {exc}",
+            }
+        try:
+            counts = self.read_counts()
+            if not isinstance(counts, dict):
+                counts = {"error": "counter read returned invalid data"}
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            counts = {"error": f"{type(exc).__name__}: {exc}"}
+        snapshot = self._condense(census, counts, elapsed)
+        snapshot["counts_error"] = counts.get("error")
+        self.record["events"].extend(self._events(self.previous, snapshot))
+        self.previous = snapshot
+        self.record["samples"].append(snapshot)
+        self.index += 1
+        if self.index == len(SAMPLE_OFFSETS):
+            self.record["status"] = "monitoring_completed"
+            self.finished = True
+        self._persist()
+        return True
+
+    def close(self, reason="process_exited_or_loader_stopped"):
+        if self.record["status"] == "monitoring":
+            self.record["status"] = str(reason)
+        self.record["ended_utc"] = self.now()
+        self.finished = True
+        self._persist()
