@@ -104,12 +104,32 @@ def run_one_bio_pawn_activation(*, mode_id, game_info, hproc, read_u32,
         if (
             after_spawn.get("status") != "native_actor_census_completed"
             or len(matching) != 1
-            or matching[0].get("controller_raw_pointer") != "0x00000000"
             or after_spawn.get("spawn_environment", {}).get("pawn_actor_count", 0)
                <= before.get("spawn_environment", {}).get("pawn_actor_count", 0)
         ):
             return checkpoint(
                 "spawn_pawn_not_authoritatively_verified", after_spawn=after_spawn
+            )
+        # The original GameInfo script may have completed native
+        # possession by itself. If so, never issue another Possess call.
+        owner = matching[0].get("controller_raw_pointer")
+        already = [
+            entry for entry in after_spawn.get("bot_controllers", [])
+            if entry.get("controller") == f"0x{bot:08X}"
+            and entry.get("pawn") == f"0x{spawn_ptr:08X}"
+        ]
+        if owner == f"0x{bot:08X}" and len(already) == 1:
+            return checkpoint(
+                "native_pawn_possession_observed_client_unverified",
+                after_spawn=after_spawn,
+                observed_native_bot_pawn=True,
+                possession_source="original_base_gameinfo",
+            )
+        if owner != "0x00000000":
+            return checkpoint(
+                "spawned_pawn_owned_by_unexpected_controller",
+                pawn_owner=owner,
+                after_spawn=after_spawn,
             )
         possession = preflight_bot_possess(
             hproc, bot, spawn_ptr, read_u32=read_u32, read_remote=read_remote,
