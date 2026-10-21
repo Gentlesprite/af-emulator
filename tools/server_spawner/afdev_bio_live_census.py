@@ -25,11 +25,13 @@ try:
         GNAMES_PTR_VA, GNAMES_COUNT_VA, UOBJECT_CLASS, UOBJECT_NAME,
         UWORLD_LEVEL, ULEVEL_ACTORS, scan_native_bot_controllers,
     )
+    from .afdev_bio_script_probe import inspect_live_game_scripts
 except ImportError:
     from afdev_bio_native_census import (
         GNAMES_PTR_VA, GNAMES_COUNT_VA, UOBJECT_CLASS, UOBJECT_NAME,
         UWORLD_LEVEL, ULEVEL_ACTORS, scan_native_bot_controllers,
     )
+    from afdev_bio_script_probe import inspect_live_game_scripts
 
 GWORLD_GLOBAL = 0x02066BF8
 PROCESS_VM_READ = 0x0010
@@ -100,7 +102,7 @@ def find_authoritative_gameinfo(hproc, gworld, target_class, *,
     return matches[0]
 
 
-def capture_live_snapshot(ready_file: Path) -> dict:
+def capture_live_snapshot(ready_file: Path, *, include_scripts=False) -> dict:
     """Observe precisely one session; no process modifications."""
     if os.name != "nt":
         raise RuntimeError("run this tool on the Windows host running AFDEV")
@@ -180,7 +182,13 @@ def capture_live_snapshot(ready_file: Path) -> dict:
                 "native actor census could not be completed: "
                 + str(census.get("status"))
             )
+        scripts = inspect_live_game_scripts(
+            None, game_info,
+            read_u32=read_u32, read_remote=read_remote,
+            include_bytecode=include_scripts,
+        )
         return {
+            "script_inventory": scripts,
             "schema": 1,
             "capture": "live_read_only",
             "captured_at_unix": time.time(),
@@ -201,9 +209,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ready-file", type=Path, required=True)
     parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--include-scripts", action="store_true",
+        help="Also export exact live script bytecode in hex for offline analysis",
+    )
     args = parser.parse_args(argv)
     try:
-        snapshot = capture_live_snapshot(args.ready_file)
+        snapshot = capture_live_snapshot(
+            args.ready_file, include_scripts=args.include_scripts
+        )
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
         print(f"[AFDEV-BIO-LIVE] UNAVAILABLE: {type(exc).__name__}: {exc}",
               file=sys.stderr)
