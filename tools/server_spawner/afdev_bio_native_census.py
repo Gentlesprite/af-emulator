@@ -271,6 +271,44 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 "capacity": maximum,
             }
 
+        def actor_lifecycle_fields(actor, cls):
+            """Read validated original UE3 Actor death/destruction state."""
+            if not _valid_ptr(actor) or not _valid_ptr(cls):
+                return {"status": "invalid_actor"}
+            info = {"status": "read_only_actor_lifecycle"}
+            for field_name in ("bDeleteMe", "bPendingDelete", "bTearOff"):
+                ref = reflected_field(cls, field_name, "BoolProperty", 4)
+                if ref is None:
+                    info[field_name] = None
+                    continue
+                mask = safe_u(ref[1] + 0x84)
+                storage = safe_u(actor + ref[0])
+                info[field_name] = (
+                    bool(storage & mask)
+                    if storage is not None and mask is not None
+                    and mask > 0 and mask & (mask - 1) == 0
+                    else None
+                )
+            lifespan = reflected_field(cls, "LifeSpan", "FloatProperty", 4)
+            if lifespan is not None:
+                try:
+                    raw = read_remote(hproc, actor + lifespan[0], 4)
+                    value = struct.unpack("<f", raw)[0]
+                    info["lifespan_seconds"] = (
+                        round(value, 4)
+                        if 0 <= value < 1000000 else None
+                    )
+                except (OSError, RuntimeError, ValueError, struct.error):
+                    info["lifespan_seconds"] = None
+            health = reflected_field(cls, "Health", "IntProperty", 4)
+            if health is not None:
+                try:
+                    raw = read_remote(hproc, actor + health[0], 4)
+                    info["health"] = struct.unpack("<i", raw)[0]
+                except (OSError, RuntimeError, ValueError, struct.error):
+                    info["health"] = None
+            return info
+
         game_class = safe_u(game_info + UOBJECT_CLASS)
         default_pawn_offset = property_offset(
             game_class, "DefaultPawnClass", "ClassProperty"
@@ -337,6 +375,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                     environment["pawn_examples"].append({
                         "pawn": f"0x{actor:08X}",
                         "class": class_name(cls),
+                        "lifecycle": actor_lifecycle_fields(actor, cls),
                         "controller_property_offset": owner_off,
                         "controller_raw_pointer": (
                             f"0x{owner:08X}" if owner is not None else None
@@ -428,6 +467,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 result["bot_controllers"].append({
                     "controller": f"0x{actor:08X}",
                     "class": class_name(cls),
+                    "lifecycle": actor_lifecycle_fields(actor, cls),
                     "bot_family": bot_type,
                     "controller_class_chain": class_ancestry(cls),
                     "is_bio_player_controller_subclass": derives_from(
