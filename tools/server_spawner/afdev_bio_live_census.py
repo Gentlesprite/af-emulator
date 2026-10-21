@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import struct
 import sys
+import tempfile
 import time
 
 try:
@@ -205,22 +206,61 @@ def capture_live_snapshot(ready_file: Path, *, include_scripts=False) -> dict:
         kernel32.CloseHandle(handle)
 
 
+def discover_ready_files(temp_path: Path) -> list[Path]:
+    """Newest rooms first; exact AFDEV PID/world are checked at capture time."""
+    found = []
+    try:
+        for runtime in temp_path.glob("assaultfire-ds-*"):
+            if not runtime.is_dir():
+                continue
+            for file in runtime.glob("room-*-slot-*/SESSION_READY.json"):
+                if file.is_file():
+                    found.append((file.stat().st_mtime_ns, file))
+    except OSError as exc:
+        raise RuntimeError("cannot search DS runtime directories") from exc
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [p for _, p in found[:64]]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ready-file", type=Path, required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--ready-file", type=Path)
+    selection.add_argument(
+        "--latest", action="store_true",
+        help="Find a live AFDEV room under the current Windows TEMP directory",
+    )
     parser.add_argument("--output", type=Path)
     parser.add_argument(
         "--include-scripts", action="store_true",
         help="Also export exact live script bytecode in hex for offline analysis",
     )
     args = parser.parse_args(argv)
-    try:
-        snapshot = capture_live_snapshot(
-            args.ready_file, include_scripts=args.include_scripts
-        )
-    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
-        print(f"[AFDEV-BIO-LIVE] UNAVAILABLE: {type(exc).__name__}: {exc}",
+    candidates = (
+        discover_ready_files(Path(tempfile.gettempdir()))
+        if args.latest else [args.ready_file]
+    )
+    if not candidates:
+        print("[AFDEV-BIO-LIVE] UNAVAILABLE: no DS SESSION_READY.json found",
               file=sys.stderr)
+        return 2
+    snapshot = None
+    reasons = []
+    for ready in candidates:
+        try:
+            snapshot = capture_live_snapshot(
+                ready, include_scripts=args.include_scripts
+            )
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+            reasons.append(f"{ready.name}: {type(exc).__name__}: {exc}")
+            continue
+        print(f"[AFDEV-BIO-LIVE] Read-only capture from {ready}", file=sys.stderr)
+        break
+    if snapshot is None:
+        print(
+            "[AFDEV-BIO-LIVE] UNAVAILABLE: no matching live AFDEV session; "
+            + "; ".join(reasons[:3]), file=sys.stderr,
+        )
         return 2
     encoded = json.dumps(snapshot, indent=2, sort_keys=True) + "\n"
     if args.output is not None:
