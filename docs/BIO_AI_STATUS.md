@@ -327,3 +327,20 @@ Create a single Mutation / Horror City match, enter normally and observe one BIO
 Current status: base Pawn spawn and inherited bot possession preflights/dispatcher implemented and offline verified. REAL Bio Pawn spawning and Advanced AI ACTUATION are not yet confirmed.
 
 Additional original-dump verification: the *actual* TGTeamBot UClass at 0x20A59000 inherits TGTeamBot → TGBot → UTBot → UDKBot → AIController → Controller → Actor → Object. This validates the selected native UTBot.Possess method's inheritance, without fabricating a controller type. The activation runner also recognizes an already-possessed returned Bio Pawn and does not call Possess twice. No live Bio success is claimed from these static/offline checks.
+
+## Eighth live run — AddBots blocked by misclassified x86 resume EIP (2026-10-21 16:41–16:42 local)
+
+User supplied the actual BIO_NATIVE_room-1-slot-0_PID9896_20261021-124143-956671.json, LaunchPlaintext(20261021-124210).log, and screenshot showing only one real player. This is a NEW pre-dispatch regression, not proof the experimental base Pawn activation failed:
+
+- Real mode 516 / Bio-Capital_4_Main / TGBioMatch loaded. Native GameInfo.NumPlayers reached 1; GameInfo.NumBots was still 0.
+- bot_probe.status=native_addbots_signature_blocked, reason='invalid resume_eip pointer'. No UFunction AddBots was dispatched; actor census recognized_bot_controllers=0 and possessed_bot_pawns=0. pawn_activation.status=blocked_stock_bot_not_verified, correctly skipping the new base Pawn/UTBot possession experiment.
+- AFDEV did not provide evidence of successful bot/Pawn spawning. The screenshot's one-player scoreboard is expected when the prerequisite AddBots call never executes.
+- Root cause in afdev_bio_direct_spawn.build_addbots_trampoline: the same _ptr validator (requiring 4-byte UObject alignment) was incorrectly applied to resume_eip. Machine-code EIP is BYTE addressed and often points to an unaligned x86 instruction. E.g. 0x00654321 is a legitimate instruction address but not a valid aligned UObject pointer.
+
+Fix committed on feature/intelligent-match-bots: retain strict 4-byte alignment for UObject and parameter/data pointers; permit a byte-aligned resume EIP within valid 32-bit user space. The loader now calls _verify_bio_resume_eip before modifying the thread's EIP: query VirtualQueryEx to require the original instruction is inside committed executable memory, reject PAGE_NOACCESS/PAGE_GUARD and uncommitted/nonexecutables, verify the byte can be read via ReadProcessMemory, and log the exact verified original EIP and page protection. If preflight fails, native game-thread redirect never occurs.
+
+Verification: fetched updated source from the feature branch; Python AST parsed the loader and module; three aligned/unaligned instruction EIP trampoline tests passed, invalid data/null EIP were rejected, and the mocked exact VirtualQueryEx gate accepted a legal odd EIP but rejected nonexecutable, guard and uncommitted memory. The new patch has NOT yet been tested live on Windows.
+
+NEXT LIVE TEST: Refresh feature/intelligent-match-bots; continue to use AF_BIO_BOT_COUNT=1 and AF_BIO_NATIVE_PAWN_PROBE=1, AF_BIO_BOT_RESTART unset, then launch the usual py -3.12 .\\server\\assaultfire_server_v143b.py --server-only. In an isolated Mutation/Horror City room, watch [AFDEV-BIO-BOT] AddBots verified game-thread EIP and [DS-SPAWNER] BIO-BOT ... pawn_activation=...; upload the newest persistent runtime/bio-bot-captures/BIO_NATIVE_*.json and the AFDEV loader log. Stop rather than repeating if the native process crashes.
+
+Current truth: no bot spawned in the latest run because the EIP validation blocked AddBots entirely. The new native base-GameInfo Pawn experiment remains implemented/opt-in, but UNTESTED by this run. Advanced Python AI remains disconnected.
