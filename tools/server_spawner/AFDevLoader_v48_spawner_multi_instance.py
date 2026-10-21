@@ -7711,6 +7711,10 @@ def main():
                                     bot_probe.__setitem__("bio_pc_round_respawn", update),
                                     publish_bio_probe(bot_probe),
                                 ),
+                                verified_signatures={
+                                    "original_spawn_function": stage.get("original_spawn_function"),
+                                    "possess": stage.get("possess"),
+                                },
                             )
                             bot_probe["bio_pc_round_respawn"] = dict(bio_round_probe.state)
                             publish_bio_probe(bot_probe)
@@ -7754,7 +7758,16 @@ def main():
                                     "[AFDEV-BIO-BOT] One-shot round recovery: "
                                     + str(status.get("status")), flush=True,
                                 )
-                        time.sleep(1.0)
+                        # Check a known native round reset promptly after
+                        # infection; the standard 1s cadence remains outside
+                        # the short, explicitly opt-in recovery window.
+                        time.sleep(
+                            0.2 if (
+                                bio_round_probe is not None
+                                and bio_round_probe.saw_zombie
+                                and not bio_round_probe.done
+                            ) else 1.0
+                        )
                 finally:
                     if bio_lifecycle is not None:
                         try:
