@@ -43,6 +43,7 @@ try:
         preflight_base_spawn, preflight_bot_possess,
     )
     from .afdev_bio_activation_runner import run_one_bio_pawn_activation
+    from .afdev_bio_lifecycle import BioLifecycleRecorder
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -55,6 +56,7 @@ except ImportError:
         preflight_base_spawn, preflight_bot_possess,
     )
     from afdev_bio_activation_runner import run_one_bio_pawn_activation
+    from afdev_bio_lifecycle import BioLifecycleRecorder
 
 
 def _configure_utf8_stdio():
@@ -7441,12 +7443,78 @@ def main():
                     if bot_probe_path:
                         print(f"[AFDEV-BIO-BOT] Report: {bot_probe_path}")
 
+                # The original loader previously stopped observing all UE3
+                # actors after the first bot probe. That concealed transient
+                # Pawn/Weapon loss and the bot disappearing from a Bio match.
+                # A bounded, read-only timeline now persists independently of
+                # the temporary room directory and runs while AFDEV is alive.
+                bio_lifecycle = None
+                if bio_bot_plan and bio_authority is not None:
+                    native_gi = int(bio_authority.get("game_info") or 0)
+                    if native_gi:
+                        try:
+                            bio_lifecycle = BioLifecycleRecorder(
+                                repo_root=Path(__file__).resolve().parents[2],
+                                instance_id=args.instance_id,
+                                pid=int(pi.dwProcessId),
+                                game_info=native_gi,
+                                mode_id=int(args.mode_id),
+                                scan=lambda: scan_native_bot_controllers(
+                                    pi.hProcess, final_gworld, native_gi,
+                                    read_u32=read_u32,
+                                    read_remote=read_remote,
+                                ),
+                                read_counts=lambda: {
+                                    "num_players": read_u32(
+                                        pi.hProcess, native_gi + 0x240
+                                    ),
+                                    "num_bots": read_u32(
+                                        pi.hProcess, native_gi + 0x244
+                                    ),
+                                },
+                            )
+                            bot_probe["lifecycle_capture"] = str(bio_lifecycle.path)
+                            publish_bio_probe(bot_probe)
+                            bio_lifecycle.poll()
+                            print(
+                                "[AFDEV-BIO-BOT] PERSISTENT BOT LIFECYCLE: "
+                                f"{bio_lifecycle.path}",
+                                flush=True,
+                            )
+                        except Exception as exc:
+                            print(
+                                "[AFDEV-BIO-BOT] Lifecycle monitor unavailable: "
+                                f"{type(exc).__name__}: {exc}",
+                                flush=True,
+                            )
+                            bio_lifecycle = None
                 print(
                     "[AFDEV-v41] Press Ctrl+C in this loader only when you "
                     "want to stop monitoring; AFDEV is not modified on disk."
                 )
-                while process_alive(pi.hProcess):
-                    time.sleep(1.0)
+                try:
+                    while process_alive(pi.hProcess):
+                        if bio_lifecycle is not None and not bio_lifecycle.finished:
+                            try:
+                                bio_lifecycle.poll()
+                            except Exception as exc:
+                                print(
+                                    "[AFDEV-BIO-BOT] Lifecycle read-only sample failed: "
+                                    f"{type(exc).__name__}: {exc}",
+                                    flush=True,
+                                )
+                                bio_lifecycle.close("sampling_error")
+                        time.sleep(1.0)
+                finally:
+                    if bio_lifecycle is not None:
+                        try:
+                            bio_lifecycle.close()
+                        except OSError as exc:
+                            print(
+                                "[AFDEV-BIO-BOT] Lifecycle close failed: "
+                                f"{exc}",
+                                flush=True,
+                            )
                 return
 
             players_before = inspect_local_players(
