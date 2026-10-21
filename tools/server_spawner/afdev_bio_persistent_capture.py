@@ -89,6 +89,38 @@ def persist_bio_evidence(
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
         evidence["native_census_error"] = f"{type(exc).__name__}: {exc}"
 
+    # The legitimate Bio controller (not the generic TGTeamBot) owns the
+    # missing client-loading / inventory lifecycle. Preserve its original
+    # UFunction bodies for offline analysis without trying to call them.
+    try:
+        pcs = (evidence.get("native_census") or {}).get("bio_player_controllers", [])
+        sessionless = [
+            row for row in pcs
+            if row.get("class") == "TGBioPlayerController"
+            and row.get("has_player_replication_info") is True
+            and row.get("has_session_player_object") is False
+        ]
+        if len(sessionless) == 1:
+            controller = int(sessionless[0]["controller"], 16)
+            if not 0x10000 <= controller < 0x7FFF0000 or controller % 4:
+                raise ValueError("unverified original Bio PlayerController address")
+            evidence["bio_controller_script_inventory"] = inspect_live_game_scripts(
+                hproc, controller, read_u32=read_u32,
+                read_remote=read_remote, include_bytecode=True,
+            )
+            evidence["bio_controller_script_symbols"] = resolve_script_references(
+                hproc, evidence["bio_controller_script_inventory"],
+                read_u32=read_u32, read_remote=read_remote,
+            )
+        else:
+            evidence["bio_controller_script_status"] = (
+                "no_unique_sessionless_original_bio_controller"
+            )
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError) as exc:
+        evidence["bio_controller_script_error"] = (
+            f"{type(exc).__name__}: {exc}"
+        )
+
     try:
         evidence["original_controller_compatibility"] = inspect_bio_controller_path(
             hproc, game_info, read_u32=read_u32, read_remote=read_remote,
