@@ -117,7 +117,14 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
             len(human_baseline) != 1 or len(live_humans) != 1
             or live_humans[0].get("controller") != human_baseline[0].get("controller")
             or live_humans[0].get("class") != "TGBioPlayerController"
-            or live_humans[0].get("pawn") != human_baseline[0].get("pawn")
+            or (
+                human_baseline[0].get("pawn") is not None
+                and live_humans[0].get("pawn") != human_baseline[0].get("pawn")
+            )
+            or (
+                human_baseline[0].get("pawn") is None
+                and stage1.get("login_ahead_preparation") is not True
+            )
             or not live_humans[0].get("pawn")
             or not live_humans[0].get("has_player_replication_info")
             or not live_humans[0].get("has_session_player_object")
@@ -125,6 +132,22 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
             return checkpoint("blocked_authentic_human_no_longer_ready", initial_census=before)
         human_controller = live_humans[0]["controller"]
         human_pawn = live_humans[0]["pawn"]
+        # A controller armed before the real client's load confirmation
+        # may now observe its FIRST Pawn. It must be the original engine
+        # human Pawn, owned by that same authenticated human controller.
+        if stage1.get("login_ahead_preparation") is True:
+            real_pawns = [
+                x for x in before.get("spawn_environment", {}).get("pawn_examples", [])
+                if x.get("pawn") == human_pawn
+            ]
+            if (
+                len(real_pawns) != 1
+                or real_pawns[0].get("class") != "TGBioPlayerPawn_Content"
+                or real_pawns[0].get("controller_raw_pointer") != human_controller
+                or (live_humans[0].get("pri_match_state") or {}).get("team_index") != 0
+                or live_humans[0].get("waiting_for_client_load_complete") is not False
+            ):
+                return checkpoint("blocked_original_human_pawn_not_ready", initial_census=before)
         u, name, ancestry, method = create_reflection(
             hproc, read_u32=read_u32, read_remote=read_remote
         )
