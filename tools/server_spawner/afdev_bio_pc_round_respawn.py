@@ -85,6 +85,10 @@ class BioRoundRespawnProbe:
             return self.state
         try:
             before = self.census()
+            if before.get("status") != "native_actor_census_completed":
+                # A transient read-only census miss is not proof that the
+                # original game removed a controller. Observe next tick.
+                return self.state
             pair = self._authority(before)
             if pair is None:
                 # A login/logout or an untrusted actor transition aborts,
@@ -141,8 +145,16 @@ class BioRoundRespawnProbe:
         # Force a second fresh census immediately before the native call.
         before = self.census()
         pair = self._authority(before)
+        human_rows = _rows(
+            before.get("spawn_environment", {}), "pawn_examples",
+            "pawn", human_pawn
+        )
         if (
             pair is None
+            or len(human_rows) != 1
+            or human_rows[0].get("class") != "TGBioPlayerPawn_Content"
+            or human_rows[0].get("controller_raw_pointer") != human_controller
+            or (pair[1].get("pri_match_state") or {}).get("team_index") != 0
             or pair[0].get("pawn") is not None
             or (pair[0].get("pri_match_state") or {}).get("team_index") != 0
             or pair[1].get("controller") != human_controller
