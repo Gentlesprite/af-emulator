@@ -7349,9 +7349,48 @@ def main():
                                 + str(bot_probe.get("status")),
                                 flush=True,
                             )
+                            if bio_pc_team_setup_enabled:
+                                if bot_probe.get("status") != "original_bio_controller_created_with_pri_sessionless":
+                                    bot_probe["bio_pc_team_setup"] = {
+                                        "status": "blocked_no_verified_original_bio_pc",
+                                        "attempted_team_calls": 0,
+                                    }
+                                else:
+                                    bot_probe["bio_pc_team_setup"] = run_one_bio_pc_team_setup(
+                                        stage1=dict(bot_probe),
+                                        game_info=gi,
+                                        hproc=pi.hProcess,
+                                        read_u32=read_u32,
+                                        read_remote=read_remote,
+                                        census=lambda: scan_native_bot_controllers(
+                                            pi.hProcess, final_gworld, gi,
+                                            read_u32=read_u32, read_remote=read_remote,
+                                        ),
+                                        invoke=lambda actor, sig, buf, label: (
+                                            _invoke_checked_bio_gameinfo_function(
+                                                pi.hProcess, pi.hThread, actor,
+                                                sig, 0, label, payload=buf,
+                                            )
+                                        ),
+                                        publish=lambda status: publish_bio_probe({
+                                            **bot_probe, "bio_pc_team_setup": status,
+                                        }),
+                                    )
+                                publish_bio_probe(bot_probe)
+                                print(
+                                    "[AFDEV-BIO-BOT] Original Bio team stage: "
+                                    + str(bot_probe["bio_pc_team_setup"].get("status")),
+                                    flush=True,
+                                )
                             if bio_controller_pawn_enabled:
                                 initial = dict(bot_probe)
-                                if initial.get("status") != "original_bio_controller_created_with_pri_sessionless":
+                                if (
+                                    initial.get("status") != "original_bio_controller_created_with_pri_sessionless"
+                                    or (
+                                        bio_pc_team_setup_enabled
+                                        and bot_probe.get("bio_pc_team_setup", {}).get("native_team_assigned") is not True
+                                    )
+                                ):
                                     bot_probe["bio_pc_pawn_activation"] = {
                                         "status": "blocked_no_verified_original_bio_pc",
                                         "attempted_spawn_calls": 0,
