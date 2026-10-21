@@ -38,6 +38,7 @@ try:
     )
     from .afdev_bio_native_census import scan_native_bot_controllers
     from .afdev_bio_restart import inspect_bio_restartplayer
+    from .afdev_bio_persistent_capture import persist_bio_evidence
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -45,6 +46,7 @@ except ImportError:
     )
     from afdev_bio_native_census import scan_native_bot_controllers
     from afdev_bio_restart import inspect_bio_restartplayer
+    from afdev_bio_persistent_capture import persist_bio_evidence
 
 
 def _configure_utf8_stdio():
@@ -7160,6 +7162,8 @@ def main():
                         "requested_bots": 1,
                         "confirmed_spawned_bots": 0,
                     })
+                    bio_authority = None
+                    bot_probe = {"status": "probe_starting"}
                     try:
                         bio_authority = inspect_authority_world(
                             pi.hProcess, pi.hThread, final_gworld
@@ -7267,6 +7271,43 @@ def main():
                         }
                         publish_bio_probe(bot_probe)
                         print(f"[AFDEV-BIO-BOT] Nonfatal probe error: {exc}")
+                    finally:
+                        # SESSION_READY.json and the room's .bio-bot-probe.json
+                        # are deleted on room teardown. Persist exact original
+                        # Bio scripts/actor state inside gitignored repo runtime/
+                        # *while AFDEV is still live*, with no remote writes.
+                        authoritative_gi = int(
+                            (bio_authority or {}).get("game_info") or 0
+                        )
+                        if authoritative_gi:
+                            try:
+                                persistent = persist_bio_evidence(
+                                    hproc=pi.hProcess,
+                                    gworld=final_gworld,
+                                    game_info=authoritative_gi,
+                                    pid=int(pi.dwProcessId),
+                                    instance_id=args.instance_id,
+                                    mode_id=int(args.mode_id),
+                                    map_name=map_name,
+                                    read_u32=read_u32,
+                                    read_remote=read_remote,
+                                    repo_root=Path(__file__).resolve().parents[2],
+                                    bot_probe=bot_probe,
+                                )
+                                bot_probe["persistent_capture"] = str(persistent)
+                                publish_bio_probe(bot_probe)
+                                print(
+                                    "[AFDEV-BIO-BOT] PERSISTENT SCRIPT/PAWN CAPTURE: "
+                                    f"{persistent}",
+                                    flush=True,
+                                )
+                            except Exception as capture_exc:
+                                print(
+                                    "[AFDEV-BIO-BOT] Read-only persistent capture "
+                                    f"unavailable: {type(capture_exc).__name__}: "
+                                    f"{capture_exc}",
+                                    flush=True,
+                                )
                     print(
                         "[AFDEV-BIO-BOT] Final result (NOT spawn proof): "
                         + json.dumps(bot_probe, sort_keys=True),
