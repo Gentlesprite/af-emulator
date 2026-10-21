@@ -1395,6 +1395,8 @@ class DedicatedServerSpawner:
                         (snapshot.get("inventory_activation") or {}).get("native_weapon_observed"),
                         (snapshot.get("inventory_activation") or {}).get("original_bag_id"),
                         (snapshot.get("inventory_activation") or {}).get("original_bag_after"),
+                        (snapshot.get("bio_pc_pawn_activation") or {}).get("status"),
+                        (snapshot.get("bio_pc_pawn_activation") or {}).get("native_pawn_possessed"),
                         snapshot.get("persistent_capture"),
                         snapshot.get("lifecycle_capture"),
                         snapshot.get("reason"),
@@ -1418,6 +1420,8 @@ class DedicatedServerSpawner:
                             f"inventory_activation={(snapshot.get('inventory_activation') or {}).get('status', 'off')} "
                             f"weapon_native_observed={(snapshot.get('inventory_activation') or {}).get('native_weapon_observed')} "
                             f"native_bag={(snapshot.get('inventory_activation') or {}).get('original_bag_id', (snapshot.get('inventory_activation') or {}).get('team', {}).get('bag_id'))}->{(snapshot.get('inventory_activation') or {}).get('original_bag_after')} "
+                            f"bio_pc_pawn_activation={(snapshot.get('bio_pc_pawn_activation') or {}).get('status', 'off')} "
+                            f"bio_pc_pawn_possessed={(snapshot.get('bio_pc_pawn_activation') or {}).get('native_pawn_possessed')} "
                             f"client_spawn_confirmed={int(snapshot.get('confirmed_spawned_bots') or 0)} "
                             f"persistent_capture={snapshot.get('persistent_capture') or 'pending'} "
                             f"lifecycle_capture={snapshot.get('lifecycle_capture') or 'pending'} "
