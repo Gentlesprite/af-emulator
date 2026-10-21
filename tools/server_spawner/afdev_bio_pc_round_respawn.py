@@ -8,6 +8,7 @@ No team, login, load-complete, inventory, UObject fields or UIN are written.
 from __future__ import annotations
 
 import struct
+import time
 
 # Exact headers for the original PH x86 server, not guessed ABI values.
 UFUNCTION_VTABLE = 0x01A1ECE0
@@ -134,7 +135,10 @@ class BioRoundRespawnProbe:
             candidate = (human["controller"], human["pawn"])
             if self.reset_candidate != candidate:
                 self.reset_candidate = candidate
-                return self._checkpoint("original_round_reset_stabilizing")
+                return self._checkpoint(
+                    "original_round_reset_stabilizing",
+                    human_round_pawn_observed_epoch_ms=int(time.time() * 1000),
+                )
             # Unique stable reset observed; do not invoke on later polls.
             self.attempted = True
             self.done = True
@@ -289,9 +293,15 @@ class BioRoundRespawnProbe:
     def _success(self, census, pawn, source):
         rows = _rows(census.get("spawn_environment", {}),
                      "pawn_examples", "pawn", f"0x{pawn:08X}")
+        verified_ms = int(time.time() * 1000)
+        baseline_ms = self.state.get("human_round_pawn_observed_epoch_ms")
         return self._checkpoint(
             "native_round_bio_pawn_possessed_sessionless",
             native_round_respawn_observed=True,
+            bot_round_pawn_verified_epoch_ms=verified_ms,
+            round_pawn_verification_lag_ms=(
+                verified_ms - baseline_ms if baseline_ms is not None else None
+            ),
             still_waiting_for_client=True,
             pawn=f"0x{pawn:08X}",
             possession_source=source,
