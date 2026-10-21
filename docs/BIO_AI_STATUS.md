@@ -236,3 +236,40 @@ py -3.12 .\\tools\\server_spawner\\afdev_bio_bytecode_audit.py --capture .\\BIO_
 **Next engineering direction (still unimplemented, not a live-test request):** Recover live UBoolProperty masks for the replicated bot's `bBot`, `bWaitingPlayer`, `bOnlySpectator`, `bIsSpectator`, and `bOutOfLives` state, plus the runtime return branch from original `TGGame.RestartPlayer`. Confirm which guard exits before `UTGame.RestartPlayer` and the Bio `SpawnDefaultPawnFor` call. Build a Bio-specific, authoritative Pawn creation/possession path rather than repeatedly forcing stock `AddBots` or `RestartPlayer`; only then activate the Advanced Python AI.
 
 **No in-game successful Bio bot Pawn, movement, infection or combat has been proven yet.** The Python advanced tactical planner remains **dry-run only**.
+
+## Native PRI flags and missing-equipment hypothesis narrowed (2026-10-21)
+
+**Definitive original UE3 BoolProperty metadata, recovered read-only from the saved PH Windows dump:**
+
+All five original `PlayerReplicationInfo` flags reside at offset `+0x208` (520) and use a distinct `UBoolProperty.BitMask` at field offset `+0x84`:
+
+| Flag | Original bit mask | Value for supplied Bio `TGTeamBot` PRI raw DWORD `0x40` |
+| --- | --- | --- |
+| `bBot` | `0x40` | **true** |
+| `bIsSpectator` | `0x02` | false |
+| `bOnlySpectator` | `0x04` | false |
+| `bWaitingPlayer` | `0x08` | false |
+| `bOutOfLives` | `0x20` | false |
+
+Thus the captured Bio `TGTeamBot` **was correctly marked as a bot**, not as a spectator, waiting player, or out-of-lives. Do not attempt to override these flags. This interpretation depends on the verified same-build property layout; it does not by itself isolate all Bio-specific guards.
+
+**Important original runtime source evidence:** The captured `TGGame.RestartPlayer` contains string messages and references to these guards: `TGPlayerController.bWaitingLoadingProcessComplete`, `PlayerReplicationInfo.bOnlySpectator`, `TGPlayerReplicationInfo.CharInfo`, `AvatarCharInfo.CharData`, `AvatarCharData.ItemEquipItemIDs`, `TGPlayerReplicationInfo.Uin`, and `bCanDirectlyConnectDS`. Static references are not proof of a particular branch executing on the bot.
+
+The nested original `ItemEquipItemIDs` array resides at the verified reflected layout:
+
+```text
+TGPlayerReplicationInfo.CharInfo       +0x760, StructProperty(AvatarCharInfo)
+AvatarCharInfo.CharData                 +0x044, StructProperty(AvatarCharData)
+AvatarCharData.ItemEquipItemIDs         +0x01C, ArrayProperty FScriptArray
+                                             total PRI-relative +0x7C0
+```
+
+A focused read-only check of the **saved original PVE dump** found its genuine player `TGSVPlayerPawn`'s controller/PRI equipment array at `+0x7C0` with **16 entries** (capacity 17). This is **not proof** that the Bio bot's inventory is empty; the previously captured `BIO_NATIVE_*.json` did not include the bot's equipment-array metadata.
+
+**Implemented native census enhancement** on this feature branch: it reads `UBoolProperty.BitMask` at +0x84 and reports decoded true/false for each bot PRI flag, then resolves the three struct/array properties by *name, owning class and reflected type* before counting `ItemEquipItemIDs` for both actual human Pawn controllers and bot controllers. It reads only the array header (count/capacity) and **never copies private inventory IDs**, writes to game memory, or invokes UE3 functions. On the original dump, the full reflected nested count passed with `count=16`, `capacity=17`.
+
+The persistent capture now also contains bounded named UnrealScript UObject references through `afdev_bio_script_symbols.py`. Original Windows-dump verification resolved **58 valid UObject/property names**, including the exact `TGGame.RestartPlayer` guard inputs. This gives much more diagnostic value on the next live Bio capture.
+
+**Next required check:** one new Mutation/Horror City match with `AF_BIO_BOT_COUNT=1`, `AF_BIO_BOT_RESTART` unset, using the updated feature branch. Upload the automatically saved newest `runtime/bio-bot-captures/BIO_NATIVE_*.json`. Confirm `native_census.bot_controllers[0].pri_loadout.count`, `spawn_environment.pawn_examples[0].controller_pri_loadout.count`, decoded PRI masks, and resolved live `script_symbol_references`. If native bot loadout is uninitialized relative to the human's, the next implementation must initialize the missing original bot state through a verified UE3 path rather than spoofing human clients or forcing Pawn pointers.
+
+**Current state:** stock general bot eligibility rejects mode 516 (requires 4098), native `TGTeamBot` creation works, but Bio Pawn/possession is still blocked. Advanced Python tactics remain dry-run.
