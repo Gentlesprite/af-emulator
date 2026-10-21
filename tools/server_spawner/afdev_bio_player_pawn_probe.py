@@ -68,6 +68,29 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
             or controllers[0].get("waiting_for_client_load_property_reflected") is not True
         ):
             return checkpoint("blocked_invalid_unconnected_bio_controller", initial_census=before)
+        # The player who authenticated at stage one must STILL be present,
+        # with the same native controller and a real session/PRI/Pawn. A Bio
+        # infection or logout during this delayed probe can invalidate those
+        # assumptions without changing NumPlayers immediately.
+        human_baseline = [
+            row for row in stage1.get("post_census", {}).get("bio_player_controllers", [])
+            if row.get("controller") != f"0x{ptr:08X}"
+        ]
+        live_humans = [
+            row for row in before.get("bio_player_controllers", [])
+            if row.get("controller") != f"0x{ptr:08X}"
+        ]
+        if (
+            len(human_baseline) != 1 or len(live_humans) != 1
+            or live_humans[0].get("controller") != human_baseline[0].get("controller")
+            or live_humans[0].get("class") != "TGBioPlayerController"
+            or not live_humans[0].get("pawn")
+            or not live_humans[0].get("has_player_replication_info")
+            or not live_humans[0].get("has_session_player_object")
+        ):
+            return checkpoint("blocked_authentic_human_no_longer_ready", initial_census=before)
+        human_controller = live_humans[0]["controller"]
+        human_pawn = live_humans[0]["pawn"]
         u, name, ancestry, method = create_reflection(
             hproc, read_u32=read_u32, read_remote=read_remote
         )
@@ -127,6 +150,26 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
         ]
         if len(observed_controller) != 1:
             return checkpoint("bio_pc_removed_during_spawn", after_spawn=after_spawn)
+        # Fail closed if the round changed while SpawnDefaultPawnFor executed.
+        # In particular, NEVER Possess when the genuine human session/Pawn
+        # disappeared or the target gained an unexpected network UPlayer.
+        human_after = [
+            row for row in after_spawn.get("bio_player_controllers", [])
+            if row.get("controller") == human_controller
+        ]
+        if (
+            len(after_spawn.get("bio_player_controllers", [])) != 2
+            or len(human_after) != 1
+            or human_after[0].get("pawn") != human_pawn
+            or not human_after[0].get("has_player_replication_info")
+            or not human_after[0].get("has_session_player_object")
+            or observed_controller[0].get("has_session_player_object")
+            or not observed_controller[0].get("has_player_replication_info")
+            or after_spawn.get("recognized_bot_controllers") != 0
+            or read_u32(hproc, game_info + 0x240) != 1
+            or read_u32(hproc, game_info + 0x244) != 0
+        ):
+            return checkpoint("blocked_authority_changed_after_pawn_spawn", after_spawn=after_spawn)
         if owner == f"0x{ptr:08X}" and observed_controller[0].get("pawn") == f"0x{pawn:08X}":
             return checkpoint(
                 "bio_pc_pawn_possession_observed_sessionless",
@@ -171,9 +214,22 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
             x for x in after.get("spawn_environment", {}).get("pawn_examples", [])
             if x.get("pawn") == f"0x{pawn:08X}"
         ]
+        human_final = [
+            row for row in after.get("bio_player_controllers", [])
+            if row.get("controller") == human_controller
+        ]
         owned = (
             after.get("status") == "native_actor_census_completed"
+            and len(after.get("bio_player_controllers", [])) == 2
+            and len(human_final) == 1
+            and human_final[0].get("pawn") == human_pawn
+            and human_final[0].get("has_session_player_object") is True
+            and human_final[0].get("has_player_replication_info") is True
+            and read_u32(hproc, game_info + 0x240) == 1
+            and read_u32(hproc, game_info + 0x244) == 0
             and len(player) == 1 and len(pawns) == 1
+            and player[0].get("has_session_player_object") is False
+            and player[0].get("has_player_replication_info") is True
             and player[0].get("pawn") == f"0x{pawn:08X}"
             and pawns[0].get("controller_raw_pointer") == f"0x{ptr:08X}"
         )
