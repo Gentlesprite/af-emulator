@@ -136,13 +136,62 @@ def run_one_bio_pc_weapon_bootstrap(*, bot_controller, game_info, hproc,
         actor = bot_after[0]
         has_chain = bool(actor.get("inventory_chain_pointer"))
         has_weapon = bool(actor.get("weapon_pointer"))
-        # CreateInventory may add but not select a weapon. Selection is a
-        # separate original-engine behavior to preflight in a later stage.
+        equip_dispatch = None
+        if has_chain and not has_weapon and actor.get("inventory_chain_class") == chain[0]:
+            equip = method(
+                manager, "TGInventoryManager", "SwitchToBestWeapon",
+                parms_size=4, script_len=299, flags=0x00024102,
+                params=[
+                    ("bForceADifferentWeapon", "BoolProperty", 0, 4, 1, False),
+                ],
+            )
+            verify = census()
+            va = [p for p in (verify.get("spawn_environment") or {}).get("pawn_examples", [])
+                  if p.get("pawn") == target["pawn"]]
+            vr = [p for p in verify.get("bio_player_controllers", [])
+                  if p.get("controller") == target["controller"]]
+            human_still = [p for p in verify.get("bio_player_controllers", [])
+                           if p.get("controller") == human["controller"]]
+            if (verify.get("status") != "native_actor_census_completed"
+                    or len(va) != 1 or len(vr) != 1 or len(human_still) != 1
+                    or va[0].get("inventory_manager_pointer") != bp["inventory_manager_pointer"]
+                    or va[0].get("inventory_chain_pointer") != actor.get("inventory_chain_pointer")
+                    or va[0].get("controller_raw_pointer") != target["controller"]
+                    or vr[0].get("pawn") != target["pawn"]
+                    or vr[0].get("has_session_player_object") is not False
+                    or (vr[0].get("pri_match_state") or {}).get("team_index") != 0
+                    or human_still[0].get("pawn") != human["pawn"]
+                    or human_still[0].get("has_session_player_object") is not True
+                    or read_u32(hproc, game_info + 0x240) != 1
+                    or read_u32(hproc, game_info + 0x244) != 0):
+                return mark(
+                    "original_inventory_created_equip_authority_changed",
+                    native_inventory_created=True, dispatch=result,
+                )
+            mark("dispatching_original_best_weapon_once",
+                 attempted_equip_calls=1)
+            equip_dispatch = invoke(
+                manager, equip, struct.pack("<I", 0),
+                "TGInventoryManager.SwitchToBestWeapon",
+            )
+            after = census()
+            current = [p for p in (after.get("spawn_environment") or {}).get("pawn_examples", [])
+                       if p.get("pawn") == target["pawn"]]
+            if (after.get("status") != "native_actor_census_completed"
+                    or len(current) != 1
+                    or current[0].get("controller_raw_pointer") != target["controller"]):
+                return mark(
+                    "original_inventory_equip_result_unverified",
+                    native_inventory_created=True, dispatch=result,
+                    equip_dispatch=equip_dispatch,
+                )
+            actor = current[0]
+            has_weapon = bool(actor.get("weapon_pointer"))
         return mark(
             "original_bio_weapon_equipped_unverified_client" if has_weapon
-            else "original_bio_inventory_created_not_equipped" if has_chain
+            else "original_bio_inventory_created_weapon_unselected" if has_chain
             else "original_create_returned_no_bot_inventory",
-            dispatch=result,
+            dispatch=result, equip_dispatch=equip_dispatch,
             bot_inventory_chain=actor.get("inventory_chain_class"),
             bot_weapon_class=actor.get("weapon_class"),
             native_weapon_observed=has_weapon,
