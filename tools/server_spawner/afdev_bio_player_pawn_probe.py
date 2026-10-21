@@ -22,6 +22,38 @@ class BioPcPawnProbeError(ValueError):
     pass
 
 
+def _observed_equipment_state(census, controller, pawn):
+    """Describe original native inventory state, never invent a weapon."""
+    pcs = [
+        row for row in census.get("bio_player_controllers", [])
+        if row.get("controller") == f"0x{controller:08X}"
+    ]
+    pawns = [
+        row for row in census.get("spawn_environment", {}).get("pawn_examples", [])
+        if row.get("pawn") == f"0x{pawn:08X}"
+    ]
+    if len(pcs) != 1 or len(pawns) != 1:
+        return {"status": "unverified_native_pair"}
+    pc, actor = pcs[0], pawns[0]
+    team = pc.get("pri_match_state") or {}
+    equipment = pc.get("pri_equipment") or {}
+    return {
+        "status": "read_only_original_equipment_state",
+        "team_status": team.get("team_status"),
+        "team_index": team.get("team_index"),
+        "bag_id": team.get("bag_id"),
+        "equipped_item_count": equipment.get("count"),
+        "equipment_status": equipment.get("status"),
+        "inventory_manager_class": actor.get("inventory_manager_class"),
+        "inventory_chain_class": actor.get("inventory_chain_class"),
+        "weapon_class": actor.get("weapon_class"),
+        "native_weapon_observed": bool(actor.get("weapon_pointer")),
+        "native_inventory_observed": bool(actor.get("inventory_chain_pointer")),
+        "still_waiting_for_client": pc.get("waiting_for_client_load_complete"),
+        "has_session_player_object": pc.get("has_session_player_object"),
+    }
+
+
 def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
                               read_u32, read_remote, census, invoke,
                               publish=None):
@@ -30,6 +62,7 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
         "attempted_spawn_calls": 0,
         "attempted_possess_calls": 0,
         "native_pawn_possessed": False,
+        "native_weapon_observed": False,
         "native_bio_player_initialized": False,
         "network_session_created": False,
         "retail_client_verified": False,
@@ -177,6 +210,7 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
                 native_pawn_possessed=True,
                 possession_source="original_base_gameinfo",
                 pawn=f"0x{pawn:08X}", after_possess=after_spawn,
+                equipment_state=_observed_equipment_state(after_spawn, ptr, pawn),
             )
         if owner != "0x00000000":
             return checkpoint("spawned_pawn_already_has_wrong_owner",
@@ -272,6 +306,7 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
             if owned else "bio_pc_possession_not_observed",
             pawn=f"0x{pawn:08X}", native_pawn_possessed=owned,
             original_possess_dispatch=response, after_possess=after,
+            equipment_state=_observed_equipment_state(after, ptr, pawn),
         )
     except (ValueError, TypeError, KeyError, OSError, RuntimeError, struct.error) as exc:
         return checkpoint("bio_pc_pawn_probe_blocked_or_failed",
