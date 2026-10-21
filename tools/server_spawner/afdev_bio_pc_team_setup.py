@@ -135,7 +135,46 @@ def run_one_bio_pc_team_setup(*, stage1, game_info, hproc, read_u32,
                    != real_team["team_pointer"]
                 or read_u32(hproc, game_info + 0x240) != 1
                 or read_u32(hproc, game_info + 0x244) != 0):
-            return mark("blocked_team_authority_changed")
+            return mark(
+                "blocked_team_authority_changed",
+                authority_diagnostics={
+                    "human_pawn_before": human.get("pawn"),
+                    "human_pawn_after": (
+                        real[0].get("pawn") if len(real) == 1 else None
+                    ),
+                    "human_first_pawn_transition_verified": (
+                        len(real) == 1 and _human_pawn_transition_ok(
+                            human, real[0], fresh,
+                            early_login=allow_loading_human,
+                        )
+                    ),
+                    "human_session_after": (
+                        real[0].get("has_session_player_object")
+                        if len(real) == 1 else None
+                    ),
+                    "human_team_pointer_before": real_team.get("team_pointer"),
+                    "human_team_pointer_after": (
+                        (real[0].get("pri_match_state") or {}).get("team_pointer")
+                        if len(real) == 1 else None
+                    ),
+                    "bot_team_status_after": (
+                        (live[0].get("pri_match_state") or {}).get("team_status")
+                        if len(live) == 1 else None
+                    ),
+                    "bot_session_after": (
+                        live[0].get("has_session_player_object")
+                        if len(live) == 1 else None
+                    ),
+                    "fresh_census_status": fresh.get("status"),
+                    "fresh_controller_count": len(
+                        fresh.get("bio_player_controllers", [])
+                    ),
+                    "matching_original_bot": len(live) == 1,
+                    "matching_original_human": len(real) == 1,
+                    "native_num_players": read_u32(hproc, game_info + 0x240),
+                    "native_num_bots": read_u32(hproc, game_info + 0x244),
+                },
+            )
         mark("dispatching_original_setteam_once", attempted_team_calls=1)
         result = invoke(game_info, signature, struct.pack("<III", ptr, team_ptr, 0),
                         "TGTeamGame.SetTeam")
