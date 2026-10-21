@@ -139,6 +139,9 @@ class BioLifecycleRecorder:
                     "has_session_player_object": row.get(
                         "has_session_player_object"
                     ),
+                    "waiting_for_client_load_complete": row.get(
+                        "waiting_for_client_load_complete"
+                    ),
                     "team_index": (row.get("pri_match_state") or {}).get(
                         "team_index"
                     ),
@@ -218,6 +221,7 @@ class BioLifecycleRecorder:
             for field, label in (
                 ("pawn", "bio_controller_pawn_changed"),
                 ("has_session_player_object", "bio_controller_session_changed"),
+                ("waiting_for_client_load_complete", "bio_controller_loading_state_changed"),
                 ("has_player_replication_info", "bio_controller_pri_changed"),
                 ("team_index", "bio_controller_team_changed"),
                 ("lifecycle", "bio_controller_lifecycle_changed"),
@@ -262,6 +266,13 @@ class BioLifecycleRecorder:
         for bot in snapshot["bot_controllers"]:
             ptr = bot.get("pawn")
             if ptr:
+                self.tracked_pawns.add(ptr)
+        # Original Bio PlayerControllers created without a UPlayer should
+        # also have their eventual Pawns tracked through health/death/cleanup.
+        # The real human has a UPlayer and must not be mistaken for the bot.
+        for controller in snapshot.get("bio_player_controllers", []):
+            ptr = controller.get("pawn")
+            if ptr and controller.get("has_session_player_object") is False:
                 self.tracked_pawns.add(ptr)
         pawn_rows = census.get("spawn_environment", {}).get("pawn_examples", [])
         snapshot["tracked_pawns"] = {
