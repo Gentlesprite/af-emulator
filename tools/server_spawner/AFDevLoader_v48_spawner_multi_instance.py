@@ -8087,6 +8087,30 @@ def main():
                             "attempted_spawn_calls": 0,
                         }
                     publish_bio_probe(bot_probe)
+                else:
+                    # Distinct from next-round HUMAN recovery: dying as a
+                    # mutant during an active round needs the game's full
+                    # TGBioMatch.RestartPlayer / zombie initialization path.
+                    # The earlier direct SpawnDefaultPawnFor+Possess produced
+                    # a broken 100HP clawless Terminator, so it stays OFF.
+                    bot_probe["bio_pc_zombie_revive"] = {
+                        "status": "disabled_by_config",
+                        "reason": "full_original_mutant_restart_not_implemented",
+                        "required_flag_for_readonly_observation": "AF_BIO_PC_ZOMBIE_REVIVE_PROBE=1",
+                        "experimental_direct_mutant_spawn_available": False,
+                        "attempted_spawn_calls": 0,
+                        "attempted_possess_calls": 0,
+                        "native_zombie_revived": False,
+                    }
+                    publish_bio_probe(bot_probe)
+                    if bot_probe.get("bio_pc_pawn_activation", {}).get("native_pawn_possessed") is True:
+                        print(
+                            "[AFDEV-BIO-BOT] Same-round mutant revival unavailable: "
+                            "the original RestartPlayer requires a real client "
+                            "loading acknowledgment; the unsafe direct zombie "
+                            "spawn is intentionally disabled.",
+                            flush=True,
+                        )
                 print(
                     "[AFDEV-v41] Press Ctrl+C in this loader only when you "
                     "want to stop monitoring; AFDEV is not modified on disk."
