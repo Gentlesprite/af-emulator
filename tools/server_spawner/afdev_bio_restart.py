@@ -113,7 +113,7 @@ def inspect_bio_restartplayer(hproc, game_info, bot_controller, *,
                 name_ptr = read_u32(hproc, table + name_index * 4)
                 if _ptr(name_ptr):
                     raw_name = read_remote(hproc, name_ptr + 16, 80)
-                    candidate = raw_name.split(b"\\x00", 1)[0]
+                    candidate = raw_name.split(b"\x00", 1)[0]
                     if 0 < len(candidate) <= 64:
                         declared_in = candidate.decode("ascii", "strict")
         except (OSError, ValueError, RuntimeError, UnicodeDecodeError):
