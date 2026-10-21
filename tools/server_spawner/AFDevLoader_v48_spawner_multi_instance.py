@@ -43,6 +43,7 @@ try:
         preflight_base_spawn, preflight_bot_possess,
     )
     from .afdev_bio_activation_runner import run_one_bio_pawn_activation
+    from .afdev_bio_inventory_activation import run_one_bio_inventory_initialization
     from .afdev_bio_lifecycle import BioLifecycleRecorder
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
@@ -56,6 +57,7 @@ except ImportError:
         preflight_base_spawn, preflight_bot_possess,
     )
     from afdev_bio_activation_runner import run_one_bio_pawn_activation
+    from afdev_bio_inventory_activation import run_one_bio_inventory_initialization
     from afdev_bio_lifecycle import BioLifecycleRecorder
 
 
@@ -7297,6 +7299,53 @@ def main():
                                     }),
                                 )
                             publish_bio_probe(bot_probe)
+                        # Separate, opt-in original inventory initialization.
+                        # The original Bio game logged failed AddInventoryFor
+                        # against a null Pawn before our base spawn. We can
+                        # now invoke the inherited PVP inventory method once
+                        # on a genuinely possessed Pawn, but ONLY when the
+                        # native PRI team + bag and script ABI are verified.
+                        # Default disabled; no direct UProperty writes.
+                        if os.environ.get("AF_BIO_NATIVE_INVENTORY_PROBE", "0").strip() == "1":
+                            activation = bot_probe.get("pawn_activation") or {}
+                            if (
+                                activation.get("status")
+                                != "native_pawn_possession_observed_client_unverified"
+                                or activation.get("observed_native_bot_pawn") is not True
+                            ):
+                                bot_probe["inventory_activation"] = {
+                                    "status": "blocked_no_verified_native_bio_pawn",
+                                    "attempted_inventory_calls": 0,
+                                }
+                            else:
+                                gi = int(bio_authority.get("game_info") or 0)
+                                bot_probe["inventory_activation"] = run_one_bio_inventory_initialization(
+                                    mode_id=int(args.mode_id),
+                                    game_info=gi,
+                                    hproc=pi.hProcess,
+                                    read_u32=read_u32,
+                                    read_remote=read_remote,
+                                    census=lambda: scan_native_bot_controllers(
+                                        pi.hProcess, final_gworld, gi,
+                                        read_u32=read_u32,
+                                        read_remote=read_remote,
+                                    ),
+                                    invoke=lambda actor, sig, buf, label: (
+                                        _invoke_checked_bio_gameinfo_function(
+                                            pi.hProcess, pi.hThread, actor,
+                                            sig, 0, label, payload=buf,
+                                        )
+                                    ),
+                                    publish=lambda detail: publish_bio_probe({
+                                        **bot_probe, "inventory_activation": detail,
+                                    }),
+                                )
+                            publish_bio_probe(bot_probe)
+                            print(
+                                "[AFDEV-BIO-BOT] native inventory experiment: "
+                                + str(bot_probe["inventory_activation"].get("status")),
+                                flush=True,
+                            )
                         # A genuine native TGTeamBot was created in the
                         # October 21 Bio run, but it had no Pawn. A second
                         # experimental step can ask the ORIGINAL Bio GameInfo
