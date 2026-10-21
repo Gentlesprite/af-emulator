@@ -200,3 +200,39 @@ User's real Mutation/Horror City screenshot and uploaded `SESSION_READY(7).json`
 - The connected Windows remote-desktop device was offline when checked, so it could not be read remotely.
 
 **Next required step (no new game test):** upload the exact persistent `BIO_NATIVE_room-1-slot-0_PID7956_20261021-111710-299375.json` file from `runtime/bio-bot-captures`. Analyze the captured `script_inventory.methods` entries for `TGBioMatch.RestartPlayer`, `SpawnDefaultPawnFor`, `ChoosePlayerStart`, `AddBot`, eligibility checks and inherited override resolution. Only implement native spawn activation after verifying the branch from this loaded original-bytecode evidence. The Advanced Python AI stays in dry-run, non-actuating mode.
+
+## Original live Bio UnrealScript capture analyzed (2026-10-21)
+
+**Artifact actually provided:** `BIO_NATIVE_room-1-slot-0_PID7956_20261021-111710-299375.json` (~54.6 KB). This is the previously missing **read-only original runtime bytecode capture**: 24 verified UFunction bodies with byte lengths and SHA-256 hashes. The GameInfo hierarchy includes `TGBioMatch → TGRoundMatch → TGTeamGame → TGPVPGame → TGGame → UTGame → ... → GameInfo`.
+
+**Confirmed critical mode gate in original `TGGame.CanAddBotInThisGameMode`:**
+
+- Original 37-byte UFunction body has a complete `EX_JumpIfNot` conditional containing native opcode `0x9A` (**native 154, integer equality**), an `EX_IntConst` value `0x00001002` (**4098**), and separate `EX_Return EX_True` versus `EX_Return EX_False` paths.
+- The matching original predicate is `ModeId == 0x1002`. Bio Mutation's actual `ModeId` is `0x0204` (**516**), so **stock general bot eligibility excludes Bio Mutation**. This has been strictly verified from bytecode structure and the saved script SHA, not merely guessed from a function name.
+- This explains why `GameInfo.AddBots(1)` can create a real `TGTeamBot` and `TGBioPlayerReplicationInfo` while no bot Pawn exists, but is **not in itself a proven causal execution trace** of the Pawn failure. The forced `AddBots` call bypasses normal eligibility and may omit Bio-specific initialization.
+- Do **not** spoof mode ID 4098 to pass this check: that would misrepresent Bio match rules to game logic. A genuine Bio bot implementation must handle the player/controller/Pawn/PRI lifecycle and infection semantics inside mode 516.
+
+**Original function call chain verified by matching exact captured UFunction addresses inside `EX_FinalFunction` instructions:**
+
+```text
+TGBioMatch.RestartPlayer
+  -> TGTeamGame.RestartPlayer
+  -> TGPVPGame.RestartPlayer
+  -> TGGame.RestartPlayer
+        -> UTGame.RestartPlayer
+              -> GameInfo.RestartPlayer
+```
+
+These are **static references**, not proof that every conditional reaches the next call at runtime. The `TGGame.RestartPlayer` bytecode includes original log strings stating the client is not loading-complete and spectator mode cannot spawn a Pawn; those are plausible early exits for a synthetic native bot controller. The actual runtime branch or individual reflected bit masks were not captured. `TGBioMatch.RestartPlayer` itself is 1,204 script bytes. `TGBioMatch.SpawnDefaultPawnFor` is a separate original 2,014-byte implementation containing engine spawn and alternate-start attempts. The Bio runtime has 36 original spawnpoint actors and a fully spawned human Pawn, but bot `Controller.Pawn == NULL`.
+
+**Implemented** `tools/server_spawner/afdev_bio_bytecode_audit.py` on `feature/intelligent-match-bots`. This no-dependency, offline-only script validates exported method lengths, hashes, the exact mode-gate bytecode pattern, original known inter-function call references and human-readable error literals; it intentionally never invokes, patches, or modifies UE3.
+
+To reproduce on an uploaded persistent capture:
+
+```powershell
+py -3.12 .\\tools\\server_spawner\\afdev_bio_bytecode_audit.py --capture .\\BIO_NATIVE_room-1-slot-0_PID7956_20261021-111710-299375.json --output .\\BIO_BYTECODE_AUDIT.json
+```
+
+**Next engineering direction (still unimplemented, not a live-test request):** Recover live UBoolProperty masks for the replicated bot's `bBot`, `bWaitingPlayer`, `bOnlySpectator`, `bIsSpectator`, and `bOutOfLives` state, plus the runtime return branch from original `TGGame.RestartPlayer`. Confirm which guard exits before `UTGame.RestartPlayer` and the Bio `SpawnDefaultPawnFor` call. Build a Bio-specific, authoritative Pawn creation/possession path rather than repeatedly forcing stock `AddBots` or `RestartPlayer`; only then activate the Advanced Python AI.
+
+**No in-game successful Bio bot Pawn, movement, infection or combat has been proven yet.** The Python advanced tactical planner remains **dry-run only**.
