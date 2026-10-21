@@ -31,7 +31,13 @@ TARGET_NAMES = frozenset((
 
 
 def _ptr(addr):
+    """Aligned UE3 UObject, UClass and linked UField pointers."""
     return type(addr) is int and 0x10000 <= addr < 0x7FFF0000 and addr % 4 == 0
+
+
+def _byteptr(addr):
+    """FNameEntry and UnrealScript bytecode may begin at odd addresses."""
+    return type(addr) is int and 0x10000 <= addr < 0x7FFF0000
 
 
 def inspect_live_game_scripts(hproc, game_info, *, read_u32, read_remote,
@@ -67,7 +73,7 @@ def inspect_live_game_scripts(hproc, game_info, *, read_u32, read_remote,
             return None
         if idx not in names:
             nameptr = safe_u(name_table + 4 * idx)
-            if not _ptr(nameptr):
+            if not _byteptr(nameptr):
                 names[idx] = None
             else:
                 try:
@@ -110,7 +116,7 @@ def inspect_live_game_scripts(hproc, game_info, *, read_u32, read_remote,
                     argbytes = struct.unpack_from("<H", header, UFUNCTION_PARMS_SIZE)[0]
                     if length > MAX_SCRIPT:
                         raise ValueError(f"script length {length} exceeds bounded exporter limit")
-                    if length and not _ptr(script_ptr):
+                    if length and not _byteptr(script_ptr):
                         raise ValueError("script data pointer invalid")
                     script = read_remote(hproc, script_ptr, length) if length else b""
                     if len(script) != length:
