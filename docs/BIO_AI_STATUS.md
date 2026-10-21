@@ -298,3 +298,30 @@ The persistent capture now also contains bounded named UnrealScript UObject refe
 **Immediate development consequence:** Stop trying the unchanged generic `AddBots`+Bio `RestartPlayer` path as though it could spawn a playable Mutation bot. A successful implementation needs a *Bio-compatible authoritative actor lifecycle* (controller creation, Team/PRI integration, Pawn spawn/possession, infection/mutation role transition, replication, movement and combat). Any base-class restart bypass remains speculative and should not be dispatched without reflected ABI checks and isolated risk-gated testing. The Advanced Python AI planner is still off the native game actuator path.
 
 The latest uploaded evidence has been analyzed: **do not request the user re-run this same unchanged test**. Wait until a concrete new native-compatible spawn mechanism is implemented or an additional specific runtime observation becomes indispensable.
+
+## Seventh milestone — opt-in original base GameInfo Pawn experiment (2026-10-21)
+
+The earlier live Bio Mode 516 reports show that ordinary AddBots creates a genuine pawnless TGTeamBot and PRI. The original TGBioMatch SpawnDefaultPawnFor and ChoosePlayerStart scripts contain explicit TGBioPlayerController casts; the original Bio RestartPlayer attempt was ineffective. This experiment does NOT pretend the stock generic path is playable.
+
+New files: tools/server_spawner/afdev_bio_pawn_activation.py validates exact reflected original UFunction declarations and class ancestry; tools/server_spawner/afdev_bio_activation_runner.py implements a one-shot, fail-closed state machine.
+
+Verified against the original PH AFDEV Windows memory dump:
+- Base GameInfo.SpawnDefaultPawnFor(NewPlayer, StartSpot) takes 12 bytes: two ObjectProperty pointers at offsets 0 and 4 and an ObjectProperty Pawn return at offset 8. Original UFunction flags 0x00820002, script length 286, generic script thunk 0x0048DB10. The reflected original UFunction is at 0x146472A0 in the historical dump.
+- Inherited UTBot.Possess(aPawn, bVehicleTransition=false) has exactly two properties at offsets 0 and 4, with an 8-byte parameter struct, flags 0x00020002, script length 316 and thunk 0x0048DB10. Original reflected UFunction is at 0x20BAEB60 in the historical dump.
+- Both exact reflected signatures passed a read-only original-dump verification. Offline mocked state-machine checks passed both the successful native possession observation and null-Pawn fail-closed cases. All modified Python files passed syntax parsing.
+
+Implementation: if and ONLY if AF_BIO_NATIVE_PAWN_PROBE=1, after the existing one-bot AddBots probe reports a genuine TGTeamBot, run a separately gated activation. Require ModeId 516, one native TGTeamBot deriving from UTBot (not TGBioPlayerController), correct PRI bBot=true and no spectator status, NumBots=1, Pawn exactly null, and a native TGBioPlayerStart. Call original BASE GameInfo.SpawnDefaultPawnFor ONCE with the correct 12-byte parameter layout. If it returns an authoritative unpossessed TGBioPlayerPawn_Content actor, call the original inherited UTBot.Possess ONCE with exact 8-byte parameters. Re-read the bot/Pawn actor census. Stop after any failed gate, null return, or mismatched actor. Do not force actor/class pointers or execute latent movement.
+
+The original game files, stable main and retail client remain unchanged. The default flag is OFF. Server BIO-BOT console and persistent runtime/bio-bot-captures/BIO_NATIVE_*.json contain the activation stage and outcome. A native possession pointer observation does not yet establish retail-client replication or working Advanced Python combat/infection AI.
+
+NEXT NECESSARY SINGLE LIVE TEST (experimental native game-thread calls may crash AFDEV; use an isolated room and stop if it crashes):
+    git switch feature/intelligent-match-bots
+    git pull --ff-only origin feature/intelligent-match-bots
+    $env:AF_BIO_BOT_COUNT = '1'
+    $env:AF_BIO_NATIVE_PAWN_PROBE = '1'
+    Remove-Item Env:AF_BIO_BOT_RESTART -ErrorAction SilentlyContinue
+    py -3.12 .\server\assaultfire_server_v143b.py --server-only
+
+Create a single Mutation / Horror City match, enter normally and observe one BIO-BOT pawn_activation=<status>. Upload the newest persistent BIO_NATIVE_*.json and AFDEV loader log, especially if the native process exits. Do not re-run until the outcome is analyzed. Turn experiment off afterward with Remove-Item Env:AF_BIO_NATIVE_PAWN_PROBE -ErrorAction SilentlyContinue.
+
+Current status: base Pawn spawn and inherited bot possession preflights/dispatcher implemented and offline verified. REAL Bio Pawn spawning and Advanced AI ACTUATION are not yet confirmed.
