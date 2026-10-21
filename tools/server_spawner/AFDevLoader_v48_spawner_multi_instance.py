@@ -47,6 +47,7 @@ try:
     from .afdev_bio_lifecycle import BioLifecycleRecorder
     from .afdev_bio_player_controller_probe import run_one_bio_controller_creation
     from .afdev_bio_player_pawn_probe import run_one_bio_pc_pawn_probe
+    from .afdev_bio_pc_round_respawn import BioRoundRespawnProbe
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -63,6 +64,7 @@ except ImportError:
     from afdev_bio_lifecycle import BioLifecycleRecorder
     from afdev_bio_player_controller_probe import run_one_bio_controller_creation
     from afdev_bio_player_pawn_probe import run_one_bio_pc_pawn_probe
+    from afdev_bio_pc_round_respawn import BioRoundRespawnProbe
 
 
 def _configure_utf8_stdio():
@@ -6397,6 +6399,17 @@ def main():
     bio_controller_pawn_enabled = (
         os.environ.get("AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE", "0").strip() == "1"
     )
+    bio_round_respawn_enabled = (
+        os.environ.get("AF_BIO_PC_ROUND_RESPAWN_PROBE", "0").strip() == "1"
+    )
+    if bio_round_respawn_enabled and not (
+        bio_controller_probe_enabled and bio_controller_pawn_enabled
+    ):
+        raise SystemExit(
+            "AF_BIO_PC_ROUND_RESPAWN_PROBE requires both "
+            "AF_BIO_PLAYER_CONTROLLER_PROBE=1 and "
+            "AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE=1"
+        )
     if bio_controller_pawn_enabled and not bio_controller_probe_enabled:
         raise SystemExit(
             "AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE requires "
@@ -7663,6 +7676,58 @@ def main():
                                 flush=True,
                             )
                             bio_lifecycle = None
+                # Opt-in, at-most-one native Pawn recovery after *observed*
+                # original zombie possession followed by a real round reset.
+                # A new UPlayer is never manufactured and load flags remain
+                # untouched. If the first Pawn stage failed, do not attempt.
+                bio_round_probe = None
+                if bio_round_respawn_enabled:
+                    stage = bot_probe.get("bio_pc_pawn_activation") or {}
+                    gi = int((bio_authority or {}).get("game_info") or 0)
+                    if (
+                        gi and bot_probe.get("returned_controller")
+                        and stage.get("native_pawn_possessed") is True
+                        and stage.get("status") == "bio_pc_pawn_possession_observed_sessionless"
+                    ):
+                        try:
+                            bio_round_probe = BioRoundRespawnProbe(
+                                original_controller=int(bot_probe["returned_controller"], 16),
+                                mode_id=int(args.mode_id),
+                                game_info=gi,
+                                hproc=pi.hProcess,
+                                read_u32=read_u32,
+                                read_remote=read_remote,
+                                census=lambda: scan_native_bot_controllers(
+                                    pi.hProcess, final_gworld, gi,
+                                    read_u32=read_u32, read_remote=read_remote,
+                                ),
+                                invoke=lambda actor, sig, buf, label, return_offset=None: (
+                                    _invoke_checked_bio_gameinfo_function(
+                                        pi.hProcess, pi.hThread, actor, sig, 0,
+                                        label, payload=buf, return_offset=return_offset,
+                                    )
+                                ),
+                                publish=lambda update: (
+                                    bot_probe.__setitem__("bio_pc_round_respawn", update),
+                                    publish_bio_probe(bot_probe),
+                                ),
+                            )
+                            bot_probe["bio_pc_round_respawn"] = dict(bio_round_probe.state)
+                            publish_bio_probe(bot_probe)
+                            print("[AFDEV-BIO-BOT] Round recovery armed: one original "
+                                  "zombie->reset transition only.", flush=True)
+                        except (ValueError, TypeError, RuntimeError) as exc:
+                            bot_probe["bio_pc_round_respawn"] = {
+                                "status": "blocked_round_probe_initialization",
+                                "error": f"{type(exc).__name__}: {exc}",
+                            }
+                            publish_bio_probe(bot_probe)
+                    else:
+                        bot_probe["bio_pc_round_respawn"] = {
+                            "status": "blocked_initial_bio_pawn_not_verified",
+                            "attempted_spawn_calls": 0,
+                        }
+                        publish_bio_probe(bot_probe)
                 print(
                     "[AFDEV-v41] Press Ctrl+C in this loader only when you "
                     "want to stop monitoring; AFDEV is not modified on disk."
@@ -7679,6 +7744,16 @@ def main():
                                     flush=True,
                                 )
                                 bio_lifecycle.close("sampling_error")
+                        if bio_round_probe is not None and not bio_round_probe.done:
+                            was_infected = bio_round_probe.saw_zombie
+                            status = bio_round_probe.poll()
+                            if bio_round_probe.done or (
+                                bio_round_probe.saw_zombie and not was_infected
+                            ):
+                                print(
+                                    "[AFDEV-BIO-BOT] One-shot round recovery: "
+                                    + str(status.get("status")), flush=True,
+                                )
                         time.sleep(1.0)
                 finally:
                     if bio_lifecycle is not None:
