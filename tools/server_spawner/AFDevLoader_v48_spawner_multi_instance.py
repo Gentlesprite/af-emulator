@@ -51,6 +51,7 @@ try:
     from .afdev_bio_pc_round_respawn import BioRoundRespawnProbe
     from .afdev_bio_pc_team_setup import run_one_bio_pc_team_setup
     from .afdev_bio_pc_weapon_bootstrap import run_one_bio_pc_weapon_bootstrap
+    from .afdev_bio_pc_zombie_revive import BioZombieReviveProbe
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -70,6 +71,7 @@ except ImportError:
     from afdev_bio_pc_round_respawn import BioRoundRespawnProbe
     from afdev_bio_pc_team_setup import run_one_bio_pc_team_setup
     from afdev_bio_pc_weapon_bootstrap import run_one_bio_pc_weapon_bootstrap
+    from afdev_bio_pc_zombie_revive import BioZombieReviveProbe
 
 
 def _configure_utf8_stdio():
@@ -6410,9 +6412,18 @@ def main():
     bio_pc_weapon_enabled = (
         os.environ.get("AF_BIO_PC_WEAPON_BOOTSTRAP", "0").strip() == "1"
     )
+    bio_zombie_revive_enabled = (
+        os.environ.get("AF_BIO_PC_ZOMBIE_REVIVE_PROBE", "0").strip() == "1"
+    )
     bio_round_respawn_enabled = (
         os.environ.get("AF_BIO_PC_ROUND_RESPAWN_PROBE", "0").strip() == "1"
     )
+    if bio_zombie_revive_enabled and not (
+        bio_controller_probe_enabled and bio_controller_pawn_enabled
+    ):
+        raise SystemExit("AF_BIO_PC_ZOMBIE_REVIVE_PROBE requires "
+                         "AF_BIO_PLAYER_CONTROLLER_PROBE=1 and "
+                         "AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE=1")
     if bio_round_respawn_enabled and not (
         bio_controller_probe_enabled and bio_controller_pawn_enabled
     ):
