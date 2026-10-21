@@ -27,13 +27,17 @@ class BioZombieReviveProbe:
     """Observe one original Bio mutant death; never issue partial spawn calls."""
 
     def __init__(self, *, controller, game_info, hproc, read_u32,
-                 read_remote, census, invoke, publish=None):
+                 read_remote, census, invoke, publish=None,
+                 restart_strategy=None):
         if (type(controller) is not int or
                 not 0x10000 <= controller < 0x7FFF0000 or controller % 4):
             raise ValueError("invalid original Bio controller")
         self.controller, self.game_info, self.hproc = controller, game_info, hproc
         self.read_u32, self.read_remote = read_u32, read_remote
         self.census, self.invoke, self.publish = census, invoke, publish
+        # Default remains read-only. A deliberate separate opt-in may supply
+        # exactly one fully verified original-engine base restart experiment.
+        self.restart_strategy = restart_strategy
         self.zombie_seen = False
         self.reset_candidate = None
         self.original_human = None
@@ -139,6 +143,13 @@ class BioZombieReviveProbe:
                 self.reset_candidate = candidate
                 return self._mark("original_zombie_death_stabilizing")
             self.finished = True
+            if self.restart_strategy is not None:
+                # At most one dispatch, only after the original death effect
+                # has finished and the native Bio match still owns the zombie
+                # team. The strategy MUST verify full original mutant state.
+                return self.restart_strategy(
+                    self, human["controller"], human["pawn"]
+                )
             # PID 2184 proved the direct spawn+possess bypass is NOT a full
             # restart: revived zombie had 100 HP, no claw, and a potentially
             # unsuitable spawn point. Preserve evidence instead of creating
