@@ -1384,6 +1384,9 @@ class DedicatedServerSpawner:
                         snapshot.get("native_bot_count_increased"),
                         snapshot.get("new_native_bot_controllers_observed"),
                         snapshot.get("new_possessed_native_bot_pawns_observed"),
+                        snapshot.get("restart_status"),
+                        snapshot.get("restart_observed_pawn"),
+                        snapshot.get("restart_error"),
                         snapshot.get("reason"),
                         snapshot.get("error"),
                     )
@@ -1398,6 +1401,8 @@ class DedicatedServerSpawner:
                             f"native_bots={snapshot.get('native_bots_before')}->{snapshot.get('native_bots_after')} "
                             f"new_controllers={int(snapshot.get('new_native_bot_controllers_observed') or 0)} "
                             f"new_possessed_pawns={int(snapshot.get('new_possessed_native_bot_pawns_observed') or 0)} "
+                            f"restart={snapshot.get('restart_status', 'off')} "
+                            f"restart_pawn={snapshot.get('restart_observed_pawn')} "
                             f"client_spawn_confirmed={int(snapshot.get('confirmed_spawned_bots') or 0)} "
                             f"report={bio_bot_report}"
                         )
