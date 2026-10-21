@@ -16,10 +16,12 @@ try:
     from .afdev_bio_script_probe import inspect_live_game_scripts
     from .afdev_bio_script_symbols import resolve_script_references
     from .afdev_bio_native_census import scan_native_bot_controllers
+    from .afdev_bio_controller_compat import inspect_bio_controller_path
 except ImportError:
     from afdev_bio_script_probe import inspect_live_game_scripts
     from afdev_bio_script_symbols import resolve_script_references
     from afdev_bio_native_census import scan_native_bot_controllers
+    from afdev_bio_controller_compat import inspect_bio_controller_path
 
 
 def _safe_identifier(identifier):
@@ -86,6 +88,15 @@ def persist_bio_evidence(
         )
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
         evidence["native_census_error"] = f"{type(exc).__name__}: {exc}"
+
+    try:
+        evidence["original_controller_compatibility"] = inspect_bio_controller_path(
+            hproc, game_info, read_u32=read_u32, read_remote=read_remote,
+        )
+    except (OSError, ValueError, RuntimeError, TypeError) as exc:
+        evidence["controller_compatibility_error"] = (
+            f"{type(exc).__name__}: {exc}"
+        )
 
     dest = Path(repo_root) / "runtime" / "bio-bot-captures"
     dest.mkdir(parents=True, exist_ok=True)
