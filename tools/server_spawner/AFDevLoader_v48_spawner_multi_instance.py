@@ -5969,6 +5969,41 @@ def verify_direct_startup_world(hproc, hthread, gworld, authority,
           f"game={game_class!r}; native URL consumed; second OPEN skipped.")
 
 
+def _verify_bio_resume_eip(hproc, address):
+    """An interrupted x86 EIP may be odd, but must be executable memory.
+
+    Do not reuse the aligned UObject-pointer validator for machine code.
+    Reject a stale/unmapped/non-executable thread context before redirecting
+    the live AFDEV game thread.
+    """
+    if type(address) is not int or not 0x10000 <= address < 0x7FFF0000:
+        raise ValueError(f"invalid Bio x86 resume EIP: 0x{int(address):08X}")
+    region = MEMORY_BASIC_INFORMATION()
+    size = ctypes.sizeof(region)
+    got = kernel32.VirtualQueryEx(
+        hproc, ctypes.c_void_p(address), ctypes.byref(region), size
+    )
+    if got != size:
+        raise ValueError(f"Bio resume EIP 0x{address:08X} has no memory region")
+    base = int(region.BaseAddress or 0)
+    length = int(region.RegionSize or 0)
+    protect = int(region.Protect)
+    # PAGE_EXECUTE / EXECUTE_READ / EXECUTE_READWRITE / EXECUTE_WRITECOPY.
+    executable = protect & 0xFF in (0x10, 0x20, 0x40, 0x80)
+    if (
+        region.State != MEM_COMMIT
+        or not (base <= address < base + length)
+        or protect & (PAGE_GUARD | PAGE_NOACCESS)
+        or not executable
+    ):
+        raise ValueError(
+            f"Bio resume EIP 0x{address:08X} is not committed executable "
+            f"(state=0x{int(region.State):X}, protect=0x{protect:X})"
+        )
+    read_remote(hproc, address, 1)  # exact byte must still be readable
+    return protect
+
+
 def _invoke_checked_bio_gameinfo_function(hproc, hthread, game_info,
                                           signature, parameter_value,
                                           function_label, *,
@@ -6023,9 +6058,18 @@ def _invoke_checked_bio_gameinfo_function(hproc, hthread, game_info,
             hthread, ctypes.byref(ctx)
         ):
             winerr(f"Wow64GetThreadContext(Bio {function_label})")
+        # The original callback can suspend at any x86 byte-aligned EIP.
+        # Validate executable memory rather than requiring UObject alignment.
+        resume_eip = int(ctx.Eip)
+        resume_protect = _verify_bio_resume_eip(hproc, resume_eip)
+        print(
+            f"[AFDEV-BIO-BOT] {function_label} verified game-thread EIP="
+            f"0x{resume_eip:08X} executable_protect=0x{resume_protect:X}",
+            flush=True,
+        )
         code = build_addbots_trampoline(
             int(game_info), int(signature["function"]), param_ptr,
-            done_ptr, int(ctx.Eip),
+            done_ptr, resume_eip,
         )
         write_remote(hproc, code_ptr, code)
         ctx.Eip = code_ptr
