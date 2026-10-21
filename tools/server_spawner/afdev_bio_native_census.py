@@ -42,7 +42,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
     result = {
         "status": "not_scanned", "actor_count": None,
         "recognized_bot_controllers": 0, "possessed_bot_pawns": 0,
-        "bot_controllers": [], "truncated": False,
+        "bot_controllers": [], "bio_player_controllers": [], "truncated": False,
     }
     if not _valid_ptr(gworld) or not _valid_ptr(game_info):
         result["status"] = "invalid_authority_pointers"
@@ -400,6 +400,30 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
             if not _valid_ptr(cls):
                 continue
             environment = result["spawn_environment"]
+            # Native player-controller lifecycles cannot be inferred from the
+            # stock TGTeamBot actor census. Observe real Bio controllers
+            # separately, including a sessionless experimental controller.
+            if derives_from(cls, "TGBioPlayerController"):
+                pawn_off = property_offset(cls, "Pawn", "ObjectProperty")
+                pri_off = property_offset(
+                    cls, "PlayerReplicationInfo", "ObjectProperty"
+                )
+                session_off = property_offset(cls, "Player", "ObjectProperty")
+                pc_pawn = safe_u(actor + pawn_off) if pawn_off is not None else None
+                pc_pri = safe_u(actor + pri_off) if pri_off is not None else None
+                pc_player = safe_u(actor + session_off) if session_off is not None else None
+                if len(result["bio_player_controllers"]) < 16:
+                    result["bio_player_controllers"].append({
+                        "controller": f"0x{actor:08X}",
+                        "class": class_name(cls),
+                        "class_chain": class_ancestry(cls),
+                        "pawn": f"0x{pc_pawn:08X}" if _valid_ptr(pc_pawn) else None,
+                        "has_player_replication_info": _valid_ptr(pc_pri),
+                        "has_session_player_object": _valid_ptr(pc_player),
+                        "player_object_property_reflected": session_off is not None,
+                        "pri_match_state": read_pri_match_state(pc_pri),
+                        "lifecycle": actor_lifecycle_fields(actor, cls),
+                    })
             if derives_from(cls, "PlayerStart"):
                 environment["player_start_count"] += 1
                 if len(environment["player_start_examples"]) < 8:
