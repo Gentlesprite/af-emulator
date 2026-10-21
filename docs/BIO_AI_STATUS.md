@@ -12,10 +12,10 @@ Real native Assault Fire Bio/Mutation participants with the original AFDEV dedic
 
 | Milestone | State | Verification |
 | --- | --- | --- |
-| Native `GameInfo.AddBots(1)` signature-checked `ProcessEvent` | Implemented, live result pending | Exact-build PH dump; offline parameter and x86-stub checks only |
-| Separate native `NumPlayers` and `NumBots` observations | Implemented, live result pending | Dump confirms offsets 0x240 and 0x244; synthetic counter checks |
-| Read-only UE3 actor census | Implemented, live result pending | Original dump: safely inspected 46 actors, no bot; synthetic reflected `TGBot` + `Pawn` scenario: detected 1 controller, 1 pawn |
-| Native census immediately and ~3 s after `AddBots` | Implemented, live result pending | No genuine mutation spawn tested after this update |
+| Native `GameInfo.AddBots(1)` signature-checked `ProcessEvent` | **Live verified: controller created** | Mode 516: native `NumBots` 0→1, `TGTeamBot` actor confirmed in two real matches; Pawn missing |
+| Separate native `NumPlayers` and `NumBots` observations | **Live verified** | Both real Bio runs: `NumPlayers` 1→1, `NumBots` 0→1 |
+| Read-only UE3 actor census | **Live verified; expanded** | Native `TGTeamBot` and `TGBioPlayerReplicationInfo` read from real game; `Pawn` pointer remained null |
+| Native census immediately and ~3 s after `AddBots` | **Live verified** | Real Bio mode: no possessed Pawn after either `AddBots` or opt-in `RestartPlayer` |
 | Advanced Python tactical brain | Implemented, offline verified | Reaction delay, human fire/defense, zombie chase/melee, infection role switch, threat memory |
 | Validated nav graph routing | Implemented, offline verified | Alternate path after stuck waypoint, no graph path => hold, no unseen enemy tracking |
 | Per-room native telemetry to Python intent worker | Implemented, **not attached to UE3** | JSON fixture and one-shot worker checks |
