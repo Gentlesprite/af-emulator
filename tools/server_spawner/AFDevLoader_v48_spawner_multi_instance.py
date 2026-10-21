@@ -7316,9 +7316,23 @@ def main():
                     )
 
                     def publish_bio_probe(snapshot):
+                        # Keep complete JSON on disk, but don't serially flush
+                        # a 100-KB actor census/bytecode blob to stdout at
+                        # every stage while the player is entering a round.
+                        stages = (
+                            "bio_pc_team_setup", "bio_pc_pawn_activation",
+                            "bio_pc_weapon_bootstrap", "bio_pc_round_respawn",
+                            "bio_pc_zombie_revive",
+                        )
+                        changes = [
+                            f"{key}={snapshot[key].get('status')}"
+                            for key in stages
+                            if isinstance(snapshot.get(key), dict)
+                        ]
                         print(
                             "[AFDEV-BIO-BOT] checkpoint "
-                            + json.dumps(snapshot, sort_keys=True),
+                            + str(snapshot.get("status", "running"))
+                            + (" " + " ".join(changes) if changes else ""),
                             flush=True,
                         )
                         for location in (bot_probe_path, persistent_bio_probe_path):
