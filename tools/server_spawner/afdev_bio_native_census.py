@@ -129,34 +129,51 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
             class_cache[clsptr] = answer
             return answer
 
-        def find_pawn_offset(cls):
-            # Walk native UClass metadata with ReadProcessMemory only. Calling
-            # a live FName constructor would inject another UE3 game-thread
-            # trampoline and make this census no longer read-only.
-            owner = cls
-            owners_seen = set()
+        property_offsets = {}
+
+        def property_offset(cls, prop_name, expected_class):
+            # Read-only metadata walk, including inherited properties; never
+            # invoke the FName constructor while inspecting a running match.
+            key = (cls, prop_name, expected_class)
+            if key in property_offsets:
+                return property_offsets[key]
+            owner, owners_seen = cls, set()
+            answer = None
             for _ in range(MAX_CLASS_CHAIN):
                 if not _valid_ptr(owner) or owner in owners_seen:
                     break
                 owners_seen.add(owner)
-                field = safe_u(owner + USTRUCT_CHILDREN)
-                fields_seen = set()
+                field, fields_seen = safe_u(owner + USTRUCT_CHILDREN), set()
                 for _ in range(4096):
                     if not _valid_ptr(field) or field in fields_seen:
                         break
                     fields_seen.add(field)
-                    if class_name(field) == "Pawn":
+                    if class_name(field) == prop_name:
                         propclass = safe_u(field + UOBJECT_CLASS)
-                        if class_name(propclass) == "ObjectProperty":
+                        if class_name(propclass) == expected_class:
                             size = safe_u(field + 0x44)
                             dim = safe_u(field + 0x40)
                             offset = safe_u(field + UPROPERTY_OFFSET)
                             if (size, dim) == (4, 1) and offset is not None:
                                 if 0x40 <= offset < 0x4000 and offset % 4 == 0:
-                                    return offset
+                                    answer = offset
+                                    break
                     field = safe_u(field + UFIELD_NEXT)
+                if answer is not None:
+                    break
                 owner = safe_u(owner + USTRUCT_SUPER)
-            return None
+            property_offsets[key] = answer
+            return answer
+
+        game_class = safe_u(game_info + UOBJECT_CLASS)
+        default_pawn_offset = property_offset(
+            game_class, "DefaultPawnClass", "ClassProperty"
+        )
+        result["gameinfo_default_pawn_class_property_offset"] = default_pawn_offset
+        result["gameinfo_default_pawn_class"] = (
+            class_name(safe_u(game_info + default_pawn_offset))
+            if default_pawn_offset is not None else None
+        )
 
         for actor in actors:
             if not _valid_ptr(actor):
@@ -169,21 +186,45 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 continue
             result["recognized_bot_controllers"] += 1
             if cls not in bot_pawn_fields:
-                bot_pawn_fields[cls] = find_pawn_offset(cls)
+                bot_pawn_fields[cls] = property_offset(cls, "Pawn", "ObjectProperty")
             offset = bot_pawn_fields[cls]
-            pawn = safe_u(actor + offset) if offset is not None else None
-            if _valid_ptr(pawn):
+            pawn_raw = safe_u(actor + offset) if offset is not None else None
+            pawn = pawn_raw if _valid_ptr(pawn_raw) else None
+            pawn_class_name = None
+            if pawn:
                 pawn_class = safe_u(pawn + UOBJECT_CLASS)
                 if not _valid_ptr(pawn_class):
                     pawn = None
+                else:
+                    pawn_class_name = class_name(pawn_class)
             if pawn:
                 result["possessed_bot_pawns"] += 1
+            pri_off = property_offset(cls, "PlayerReplicationInfo", "ObjectProperty")
+            pri_raw = safe_u(actor + pri_off) if pri_off is not None else None
+            pri_cls = safe_u(pri_raw + UOBJECT_CLASS) if _valid_ptr(pri_raw) else None
             if len(result["bot_controllers"]) < MAX_BOTS_REPORTED:
                 result["bot_controllers"].append({
                     "controller": f"0x{actor:08X}",
                     "class": class_name(cls),
                     "bot_family": bot_type,
                     "pawn": f"0x{pawn:08X}" if pawn else None,
+                    "pawn_class": pawn_class_name,
+                    "pawn_property_offset": offset,
+                    "pawn_raw_pointer": (
+                        f"0x{pawn_raw:08X}" if pawn_raw is not None else None
+                    ),
+                    "pawn_status": (
+                        "property_not_found" if offset is None else
+                        "unreadable_property" if pawn_raw is None else
+                        "not_possessed" if pawn_raw == 0 else
+                        "invalid_pawn_object" if not pawn else
+                        "possessed"
+                    ),
+                    "pri_property_offset": pri_off,
+                    "pri_pointer": (
+                        f"0x{pri_raw:08X}" if _valid_ptr(pri_cls) else None
+                    ),
+                    "pri_class": class_name(pri_cls) if _valid_ptr(pri_cls) else None,
                 })
             else:
                 result["truncated"] = True
