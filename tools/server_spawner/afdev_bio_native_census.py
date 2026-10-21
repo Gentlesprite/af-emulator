@@ -439,6 +439,15 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                         "waiting_for_client_load_complete": loading_state,
                         "waiting_for_client_load_property_reflected": loading_flag is not None,
                         "pri_match_state": read_pri_match_state(pc_pri),
+                        # Read-only equipment array *count*, not account,
+                        # weapon IDs or copied human inventory. This explains
+                        # whether a sessionless Bio PRI has any original loadout
+                        # data before trying a future server-side equip path.
+                        "pri_equipment": read_pri_equipment(pc_pri),
+                        "pri_class_chain": (
+                            class_ancestry(safe_u(pc_pri + UOBJECT_CLASS))
+                            if _valid_ptr(pc_pri) else []
+                        ),
                         "lifecycle": actor_lifecycle_fields(actor, cls),
                     })
             if derives_from(cls, "PlayerStart"):
