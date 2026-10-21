@@ -84,6 +84,7 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
             len(human_baseline) != 1 or len(live_humans) != 1
             or live_humans[0].get("controller") != human_baseline[0].get("controller")
             or live_humans[0].get("class") != "TGBioPlayerController"
+            or live_humans[0].get("pawn") != human_baseline[0].get("pawn")
             or not live_humans[0].get("pawn")
             or not live_humans[0].get("has_player_replication_info")
             or not live_humans[0].get("has_session_player_object")
