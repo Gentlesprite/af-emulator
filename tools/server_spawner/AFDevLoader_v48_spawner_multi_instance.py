@@ -7529,77 +7529,14 @@ def main():
                                     + str(bot_probe["bio_pc_team_setup"].get("status")),
                                     flush=True,
                                 )
+                            # Login-ahead now waits for the authenticated human
+                            # BEFORE original SetTeam; no second competing
+                            # polling loop after the team has been assigned.
                             human_ready_for_spawn = (
                                 not bio_early_login_enabled
                                 or bot_probe.get("bio_pc_spawn_sync", {}).get("status")
                                    == "genuine_client_pawn_observed"
                             )
-                            if (
-                                bio_early_login_enabled
-                                and not human_ready_for_spawn
-                                and bot_probe.get("status") == "original_bio_controller_created_with_pri_sessionless"
-                                and bot_probe.get("bio_pc_team_setup", {}).get("native_team_assigned") is True
-                            ):
-                                # The original UPlayer is already authenticated
-                                # and our sessionless controller/Team exists.
-                                # Synchronize Pawn spawn to the FIRST genuine
-                                # client Pawn rather than starting controller
-                                # creation only after client loading is done.
-                                watched_human = bot_probe.get("authenticated_human_controller")
-                                wait_deadline = time.monotonic() + 12.0
-                                reason = "blocked_genuine_player_load_timeout"
-                                while time.monotonic() < wait_deadline and process_alive(pi.hProcess):
-                                    live = scan_native_bot_controllers(
-                                        pi.hProcess, final_gworld, gi,
-                                        read_u32=read_u32, read_remote=read_remote,
-                                    )
-                                    if live.get("status") != "native_actor_census_completed":
-                                        time.sleep(0.05)
-                                        continue
-                                    rows = live.get("bio_player_controllers") or []
-                                    people = [p for p in rows if p.get("controller") == watched_human]
-                                    others = [p for p in rows if p.get("controller") == bot_probe.get("returned_controller")]
-                                    if (
-                                        len(rows) != 2 or len(people) != 1 or len(others) != 1
-                                        or people[0].get("has_session_player_object") is not True
-                                        or people[0].get("has_player_replication_info") is not True
-                                        or (people[0].get("pri_match_state") or {}).get("team_index") != 0
-                                        or others[0].get("has_session_player_object") is not False
-                                        or others[0].get("pawn") is not None
-                                        or read_u32(pi.hProcess, gi + 0x240) != 1
-                                        or read_u32(pi.hProcess, gi + 0x244) != 0
-                                    ):
-                                        reason = "blocked_authenticated_player_or_bot_changed"
-                                        break
-                                    real_pawn = people[0].get("pawn")
-                                    examples = [
-                                        p for p in live.get("spawn_environment", {}).get("pawn_examples", [])
-                                        if p.get("pawn") == real_pawn
-                                    ]
-                                    if (
-                                        real_pawn
-                                        and people[0].get("waiting_for_client_load_complete") is False
-                                        and len(examples) == 1
-                                        and examples[0].get("class") == "TGBioPlayerPawn_Content"
-                                        and examples[0].get("controller_raw_pointer") == watched_human
-                                    ):
-                                        human_ready_for_spawn = True
-                                        bot_probe["bio_pc_spawn_sync"] = {
-                                            "status": "genuine_client_pawn_observed",
-                                            "human_pawn": real_pawn,
-                                            "human_pawn_observed_epoch_ms": int(time.time() * 1000),
-                                            "sessionless_bot_prepared_during_login": bool(
-                                                bot_probe.get("login_ahead_preparation")
-                                            ),
-                                        }
-                                        break
-                                    time.sleep(0.05)
-                                if not human_ready_for_spawn:
-                                    bot_probe["bio_pc_spawn_sync"] = {
-                                        "status": reason,
-                                        "native_bot_pawn_spawn_attempted": False,
-                                    }
-                                publish_bio_probe(bot_probe)
                             if bio_controller_pawn_enabled:
                                 initial = dict(bot_probe)
                                 if (
