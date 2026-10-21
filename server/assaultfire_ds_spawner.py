@@ -1392,6 +1392,7 @@ class DedicatedServerSpawner:
                         (snapshot.get("pawn_activation") or {}).get("attempted_possess_calls"),
                         (snapshot.get("pawn_activation") or {}).get("observed_native_bot_pawn"),
                         snapshot.get("persistent_capture"),
+                        snapshot.get("lifecycle_capture"),
                         snapshot.get("reason"),
                         snapshot.get("error"),
                     )
@@ -1412,6 +1413,7 @@ class DedicatedServerSpawner:
                             f"pawn_native_observed={(snapshot.get('pawn_activation') or {}).get('observed_native_bot_pawn')} "
                             f"client_spawn_confirmed={int(snapshot.get('confirmed_spawned_bots') or 0)} "
                             f"persistent_capture={snapshot.get('persistent_capture') or 'pending'} "
+                            f"lifecycle_capture={snapshot.get('lifecycle_capture') or 'pending'} "
                             f"report={bio_bot_report}"
                         )
             time.sleep(0.10)
