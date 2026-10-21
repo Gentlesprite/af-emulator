@@ -146,6 +146,20 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
             derived_cache[key] = matched
             return matched
 
+        def class_ancestry(clsptr):
+            """Bounded authoritative UClass.Super chain; never guess inheritance."""
+            names_found, visited, cur = [], set(), clsptr
+            for _ in range(MAX_CLASS_CHAIN):
+                if not _valid_ptr(cur) or cur in visited:
+                    break
+                visited.add(cur)
+                label = class_name(cur)
+                if not label:
+                    break
+                names_found.append(label)
+                cur = safe_u(cur + USTRUCT_SUPER)
+            return names_found
+
         property_offsets = {}
 
         def property_offset(cls, prop_name, expected_class):
@@ -316,6 +330,9 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                             f"0x{owner:08X}" if owner is not None else None
                         ),
                         "controller_pri_loadout": read_pri_equipment(human_pri),
+                        "controller_class_chain": class_ancestry(
+                            safe_u(owner + UOBJECT_CLASS)
+                        ) if _valid_ptr(owner) else [],
                     })
 
         for actor in actors:
@@ -386,6 +403,10 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                     "controller": f"0x{actor:08X}",
                     "class": class_name(cls),
                     "bot_family": bot_type,
+                    "controller_class_chain": class_ancestry(cls),
+                    "is_bio_player_controller_subclass": derives_from(
+                        cls, "TGBioPlayerController"
+                    ),
                     "pawn": f"0x{pawn:08X}" if pawn else None,
                     "pawn_class": pawn_class_name,
                     "pawn_property_offset": offset,
