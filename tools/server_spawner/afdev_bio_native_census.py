@@ -182,6 +182,81 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
             property_offsets[key] = answer
             return answer
 
+        fields_cache = {}
+
+        def reflected_field(cls, name, type_name, size):
+            """Return (offset, field UObject pointer) for a verified UE3 field."""
+            key = (cls, name, type_name, size)
+            if key in fields_cache:
+                return fields_cache[key]
+            owner, visited = cls, set()
+            found = None
+            for _ in range(MAX_CLASS_CHAIN):
+                if not _valid_ptr(owner) or owner in visited:
+                    break
+                visited.add(owner)
+                field, seen = safe_u(owner + USTRUCT_CHILDREN), set()
+                for _ in range(4096):
+                    if not _valid_ptr(field) or field in seen:
+                        break
+                    seen.add(field)
+                    if (
+                        class_name(field) == name
+                        and class_name(safe_u(field + UOBJECT_CLASS)) == type_name
+                        and safe_u(field + 0x40) == 1
+                        and safe_u(field + 0x44) == size
+                    ):
+                        off = safe_u(field + UPROPERTY_OFFSET)
+                        if off is not None and 0 <= off < 0x4000 and off % 4 == 0:
+                            found = (off, field)
+                            break
+                    field = safe_u(field + UFIELD_NEXT)
+                if found is not None:
+                    break
+                owner = safe_u(owner + USTRUCT_SUPER)
+            fields_cache[key] = found
+            return found
+
+        def read_pri_equipment(pri):
+            """Only count equipped item IDs, never dump private inventory IDs."""
+            if not _valid_ptr(pri):
+                return {"status": "unavailable"}
+            cls = safe_u(pri + UOBJECT_CLASS)
+            a = reflected_field(cls, "CharInfo", "StructProperty", 232)
+            if a is None:
+                return {"status": "CharInfo_not_reflected"}
+            struct_a = safe_u(a[1] + 0x84)
+            if class_name(struct_a) != "AvatarCharInfo":
+                return {"status": "unexpected_CharInfo_struct"}
+            b = reflected_field(struct_a, "CharData", "StructProperty", 52)
+            if b is None:
+                return {"status": "CharData_not_reflected"}
+            struct_b = safe_u(b[1] + 0x84)
+            if class_name(struct_b) != "AvatarCharData":
+                return {"status": "unexpected_CharData_struct"}
+            z = reflected_field(struct_b, "ItemEquipItemIDs", "ArrayProperty", 12)
+            if z is None:
+                return {"status": "ItemEquipItemIDs_not_reflected"}
+            total_offset = a[0] + b[0] + z[0]
+            if total_offset > 0x4000:
+                return {"status": "invalid_array_offset"}
+            try:
+                addr, num, maximum = struct.unpack(
+                    "<III", read_remote(hproc, pri + total_offset, 12)
+                )
+            except (OSError, ValueError, RuntimeError, struct.error):
+                return {"status": "array_unreadable"}
+            if num > maximum or maximum > 4096:
+                return {"status": "array_metadata_invalid"}
+            if num > 0 and not _valid_ptr(addr):
+                return {"status": "array_pointer_invalid"}
+            return {
+                "status": "read_only_array_count",
+                "offset": total_offset,
+                "count": num,
+                "capacity": maximum,
+            }
+
         game_class = safe_u(game_info + UOBJECT_CLASS)
         default_pawn_offset = property_offset(
             game_class, "DefaultPawnClass", "ClassProperty"
@@ -225,6 +300,14 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 if owner_off is not None and owner == 0:
                     environment["unpossessed_pawn_count"] += 1
                 if len(environment["pawn_examples"]) < 12:
+                    human_pri = None
+                    if _valid_ptr(owner):
+                        owner_cls = safe_u(owner + UOBJECT_CLASS)
+                        poff = property_offset(
+                            owner_cls, "PlayerReplicationInfo", "ObjectProperty"
+                        )
+                        if poff is not None:
+                            human_pri = safe_u(owner + poff)
                     environment["pawn_examples"].append({
                         "pawn": f"0x{actor:08X}",
                         "class": class_name(cls),
@@ -232,6 +315,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                         "controller_raw_pointer": (
                             f"0x{owner:08X}" if owner is not None else None
                         ),
+                        "controller_pri_loadout": read_pri_equipment(human_pri),
                     })
 
         for actor in actors:
@@ -279,11 +363,23 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                     if field_off is None:
                         continue
                     raw_word = safe_u(pri_raw + field_off)
+                    reflected = reflected_field(pri_cls, flag, "BoolProperty", 4)
+                    mask = safe_u(reflected[1] + 0x84) if reflected else None
+                    # The original exact-build UE3 UBoolProperty stores the
+                    # bitmask at +0x84; reject invalid/multi-bit values.
+                    valid_mask = (
+                        mask is not None and mask > 0
+                        and mask & (mask - 1) == 0
+                    )
                     pri_flags[flag] = {
                         "offset": field_off,
                         "raw_word": (
                             f"0x{raw_word:08X}" if raw_word is not None else None
                         ),
+                        "bitmask": f"0x{mask:08X}" if valid_mask else None,
+                        "value": bool(raw_word & mask) if (
+                            raw_word is not None and valid_mask
+                        ) else None,
                     }
             if len(result["bot_controllers"]) < MAX_BOTS_REPORTED:
                 result["bot_controllers"].append({
@@ -309,6 +405,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                     ),
                     "pri_class": class_name(pri_cls) if _valid_ptr(pri_cls) else None,
                     "pri_raw_boolean_fields": pri_flags,
+                    "pri_loadout": read_pri_equipment(pri_raw),
                     "controller_pawn_class_property_offset": pawn_class_off,
                     "controller_pawn_class": (
                         class_name(pawn_class) if _valid_ptr(pawn_class) else None
