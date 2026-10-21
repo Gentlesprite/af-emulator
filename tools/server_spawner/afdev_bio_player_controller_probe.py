@@ -51,9 +51,17 @@ def _original_actor_transform(hproc, actor, *, read_u32, read_remote):
                 )
                 if size != 12 or dim != 1 or not 0x40 <= off < 0x2000 or off % 4:
                     raise BioControllerProbeError("unexpected Actor position ABI")
-                expected = "Vector" if field_name == "Location" else "Rotator"
-                if name(u(field + 0x84)) != expected:
-                    raise BioControllerProbeError(f"Actor.{field_name} struct is not {expected}")
+                # The original PH build declares Actor.Location as
+                # VectorNoCompress (12 bytes), not plain Vector. Both are
+                # native FVector storage. Rotation is UE3 Rotator.
+                allowed = (
+                    ("Vector", "VectorNoCompress") if field_name == "Location"
+                    else ("Rotator",)
+                )
+                if name(u(field + 0x84)) not in allowed:
+                    raise BioControllerProbeError(
+                        f"Actor.{field_name} has unverified struct type"
+                    )
                 fields[field_name] = (off, read_remote(hproc, actor + off, 12))
             field = u(field + 0x3C)
         break
