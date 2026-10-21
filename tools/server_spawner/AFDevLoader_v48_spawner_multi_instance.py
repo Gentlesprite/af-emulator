@@ -7419,8 +7419,84 @@ def main():
                                 + str(bot_probe.get("status")),
                                 flush=True,
                             )
+                            # PID 5244: doing the multi-second SetTeam ABI
+                            # reflection while the real client was transitioning
+                            # from NULL Pawn to its first Pawn raced the
+                            # authoritative freshness check. Prepare our original
+                            # controller at login, but defer all native SetTeam
+                            # work until the client has genuinely loaded.
+                            if (
+                                bio_early_login_enabled
+                                and bot_probe.get("status") == "original_bio_controller_created_with_pri_sessionless"
+                            ):
+                                watched_human = bot_probe.get("authenticated_human_controller")
+                                target_controller = bot_probe.get("returned_controller")
+                                deadline = time.monotonic() + 12.0
+                                wait_status = "blocked_genuine_player_load_timeout"
+                                while time.monotonic() < deadline and process_alive(pi.hProcess):
+                                    snap = scan_native_bot_controllers(
+                                        pi.hProcess, final_gworld, gi,
+                                        read_u32=read_u32, read_remote=read_remote,
+                                    )
+                                    if snap.get("status") != "native_actor_census_completed":
+                                        time.sleep(0.05)
+                                        continue
+                                    pcs = snap.get("bio_player_controllers") or []
+                                    humans = [p for p in pcs if p.get("controller") == watched_human]
+                                    targets = [p for p in pcs if p.get("controller") == target_controller]
+                                    if (
+                                        len(pcs) != 2 or len(humans) != 1 or len(targets) != 1
+                                        or humans[0].get("has_session_player_object") is not True
+                                        or humans[0].get("has_player_replication_info") is not True
+                                        or (humans[0].get("pri_match_state") or {}).get("team_index") != 0
+                                        or targets[0].get("has_session_player_object") is not False
+                                        or targets[0].get("has_player_replication_info") is not True
+                                        or targets[0].get("pawn") is not None
+                                        or (targets[0].get("pri_match_state") or {}).get("team_status") != "null"
+                                        or read_u32(pi.hProcess, gi + 0x240) != 1
+                                        or read_u32(pi.hProcess, gi + 0x244) != 0
+                                    ):
+                                        wait_status = "blocked_genuine_player_or_bot_authority_changed"
+                                        break
+                                    pawn = humans[0].get("pawn")
+                                    pawns = [
+                                        p for p in snap.get("spawn_environment", {}).get("pawn_examples", [])
+                                        if p.get("pawn") == pawn
+                                    ]
+                                    if (
+                                        pawn is not None
+                                        and humans[0].get("waiting_for_client_load_complete") is False
+                                        and len(pawns) == 1
+                                        and pawns[0].get("class") == "TGBioPlayerPawn_Content"
+                                        and pawns[0].get("controller_raw_pointer") == watched_human
+                                        and (pawns[0].get("lifecycle") or {}).get("bDeleteMe") is False
+                                    ):
+                                        wait_status = "genuine_client_pawn_observed"
+                                        bot_probe["bio_pc_spawn_sync"] = {
+                                            "status": wait_status,
+                                            "human_pawn": pawn,
+                                            "human_pawn_observed_epoch_ms": int(time.time() * 1000),
+                                            "sessionless_bot_prepared_during_login": True,
+                                            "deferred_team_until_real_player_loaded": True,
+                                        }
+                                        break
+                                    time.sleep(0.05)
+                                if wait_status != "genuine_client_pawn_observed":
+                                    bot_probe["bio_pc_spawn_sync"] = {
+                                        "status": wait_status,
+                                        "native_bot_pawn_spawn_attempted": False,
+                                    }
+                                publish_bio_probe(bot_probe)
+
                             if bio_pc_team_setup_enabled:
-                                if bot_probe.get("status") != "original_bio_controller_created_with_pri_sessionless":
+                                if (
+                                    bot_probe.get("status") != "original_bio_controller_created_with_pri_sessionless"
+                                    or (
+                                        bio_early_login_enabled
+                                        and bot_probe.get("bio_pc_spawn_sync", {}).get("status")
+                                            != "genuine_client_pawn_observed"
+                                    )
+                                ):
                                     bot_probe["bio_pc_team_setup"] = {
                                         "status": "blocked_no_verified_original_bio_pc",
                                         "attempted_team_calls": 0,
@@ -7453,9 +7529,14 @@ def main():
                                     + str(bot_probe["bio_pc_team_setup"].get("status")),
                                     flush=True,
                                 )
-                            human_ready_for_spawn = not bio_early_login_enabled
+                            human_ready_for_spawn = (
+                                not bio_early_login_enabled
+                                or bot_probe.get("bio_pc_spawn_sync", {}).get("status")
+                                   == "genuine_client_pawn_observed"
+                            )
                             if (
                                 bio_early_login_enabled
+                                and not human_ready_for_spawn
                                 and bot_probe.get("status") == "original_bio_controller_created_with_pri_sessionless"
                                 and bot_probe.get("bio_pc_team_setup", {}).get("native_team_assigned") is True
                             ):
