@@ -325,3 +325,5 @@ NEXT NECESSARY SINGLE LIVE TEST (experimental native game-thread calls may crash
 Create a single Mutation / Horror City match, enter normally and observe one BIO-BOT pawn_activation=<status>. Upload the newest persistent BIO_NATIVE_*.json and AFDEV loader log, especially if the native process exits. Do not re-run until the outcome is analyzed. Turn experiment off afterward with Remove-Item Env:AF_BIO_NATIVE_PAWN_PROBE -ErrorAction SilentlyContinue.
 
 Current status: base Pawn spawn and inherited bot possession preflights/dispatcher implemented and offline verified. REAL Bio Pawn spawning and Advanced AI ACTUATION are not yet confirmed.
+
+Additional original-dump verification: the *actual* TGTeamBot UClass at 0x20A59000 inherits TGTeamBot → TGBot → UTBot → UDKBot → AIController → Controller → Actor → Object. This validates the selected native UTBot.Possess method's inheritance, without fabricating a controller type. The activation runner also recognizes an already-possessed returned Bio Pawn and does not call Possess twice. No live Bio success is claimed from these static/offline checks.
