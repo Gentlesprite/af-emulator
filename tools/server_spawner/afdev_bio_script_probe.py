@@ -34,6 +34,13 @@ TARGET_NAMES = frozenset((
     "ChangeTeam", "PickTeam", "SetTeam", "Logout",
     # Needed for the legitimate Bio PlayerController lifecycle alternative.
     "SpawnPlayerController", "PostLogin", "BotLogin",
+    # Passive Bio PlayerController inventory and round-lifecycle audit.
+    # These names only select original script *exports*. They are not calls.
+    "Possess", "UnPossess", "SetPawn", "ClientRestart",
+    "ServerRestartPlayer", "ServerNotifyLoadedWorld",
+    "Restart", "PawnDied", "NotifyTeamChanged",
+    "AddDefaultInventory", "GiveDefaultInventory",
+    "ClientLoadComplete", "SetPlayerTeam",
 ))
 
 
@@ -93,7 +100,10 @@ def inspect_live_game_scripts(hproc, game_info, *, read_u32, read_remote,
 
     result = {
         "status": "loaded_gameinfo_script_inventory",
+        # Backwards-compatible field for original GameInfo captures.
+        # The same read-only reflection may also inspect a live Controller.
         "game_info_class": name_of(read_u32(hproc, game_info + UOBJECT_CLASS)),
+        "inspected_actor_class": name_of(read_u32(hproc, game_info + UOBJECT_CLASS)),
         "includes_bytecode": bool(include_bytecode),
         "methods": [],
         "class_chain": [],
