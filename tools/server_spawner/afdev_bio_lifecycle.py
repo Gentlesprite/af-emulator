@@ -102,6 +102,9 @@ class BioLifecycleRecorder:
                 "dead": flags.get("bDead", {}).get("value"),
                 "bot": flags.get("bBot", {}).get("value"),
                 "equipment_count": entry.get("pri_loadout", {}).get("count"),
+                "team_status": entry.get("pri_match_state", {}).get("team_status"),
+                "team_index": entry.get("pri_match_state", {}).get("team_index"),
+                "bag_id": entry.get("pri_match_state", {}).get("bag_id"),
                 "weapon_pointer": attached.get("weapon_pointer") if attached else None,
                 "weapon_class": attached.get("weapon_class") if attached else None,
                 "inventory_manager_class": attached.get("inventory_manager_class") if attached else None,
@@ -149,6 +152,9 @@ class BioLifecycleRecorder:
                 ("pawn_in_actor_array", "pawn_actor_membership_changed"),
                 ("controller_lifecycle", "controller_lifecycle_changed"),
                 ("pawn_lifecycle", "pawn_lifecycle_changed"),
+                ("team_index", "pri_team_index_changed"),
+                ("team_status", "pri_team_state_changed"),
+                ("bag_id", "pri_bag_id_changed"),
             ]:
                 if before.get(field) != after.get(field):
                     event_types.append((name, controller))
