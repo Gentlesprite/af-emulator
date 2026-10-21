@@ -5992,7 +5992,7 @@ def _invoke_checked_bio_gameinfo_function(hproc, hthread, game_info,
         if prev != 0:
             # No attempt to take over an already-suspended thread.
             raise ValueError(
-                "Game thread is already suspended; cannot safely invoke AddBots"
+                f"Game thread is already suspended; cannot safely invoke {function_label}"
             )
         ctx = WOW64_CONTEXT()
         ctx.ContextFlags = WOW64_CONTEXT_FULL
@@ -6017,7 +6017,7 @@ def _invoke_checked_bio_gameinfo_function(hproc, hthread, game_info,
         deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline:
             if not process_alive(hproc):
-                raise RuntimeError("AFDEV stopped during native AddBots invocation")
+                raise RuntimeError(f"AFDEV stopped during native {function_label} invocation")
             if read_u32(hproc, done_ptr) == 1:
                 # The game thread returns to its previous instruction after
                 # setting done=1. Keep this allocation alive, like the
