@@ -45,6 +45,7 @@ try:
     from .afdev_bio_activation_runner import run_one_bio_pawn_activation
     from .afdev_bio_inventory_activation import run_one_bio_inventory_initialization
     from .afdev_bio_lifecycle import BioLifecycleRecorder
+    from .afdev_bio_player_controller_probe import run_one_bio_controller_creation
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -59,6 +60,7 @@ except ImportError:
     from afdev_bio_activation_runner import run_one_bio_pawn_activation
     from afdev_bio_inventory_activation import run_one_bio_inventory_initialization
     from afdev_bio_lifecycle import BioLifecycleRecorder
+    from afdev_bio_player_controller_probe import run_one_bio_controller_creation
 
 
 def _configure_utf8_stdio():
@@ -6387,6 +6389,31 @@ def main():
     bio_bot_plan = plan_from_environment(
         args.mode_id, game_class, map_name, max_players
     )
+    bio_controller_probe_enabled = (
+        os.environ.get("AF_BIO_PLAYER_CONTROLLER_PROBE", "0").strip() == "1"
+    )
+    if bio_controller_probe_enabled:
+        if not bio_bot_plan or int(args.mode_id) != 516:
+            raise SystemExit(
+                "AF_BIO_PLAYER_CONTROLLER_PROBE requires one Bio 516 "
+                "probe plan (AF_BIO_BOT_COUNT=1)"
+            )
+        conflicts = [
+            flag for flag in (
+                "AF_BIO_NATIVE_PAWN_PROBE",
+                "AF_BIO_NATIVE_INVENTORY_PROBE",
+                "AF_BIO_BOT_RESTART",
+            ) if os.environ.get(flag, "0").strip() == "1"
+        ]
+        if conflicts:
+            raise SystemExit(
+                "Bio PlayerController probe must NOT run with previous "
+                "TGTeamBot experiments: " + ", ".join(conflicts)
+            )
+        print(
+            "[AFDEV-BIO-BOT] Isolated Bio PlayerController actor experiment: "
+            "stock AddBots is DISABLED; no fake player session or Pawn."
+        )
     if bio_bot_plan:
         print(
             "[AFDEV-BIO-BOT] One native Bio bot requested; no success will be "
@@ -7242,203 +7269,253 @@ def main():
                         bio_authority = inspect_authority_world(
                             pi.hProcess, pi.hThread, final_gworld
                         )
-                        bot_probe = run_native_probe(
-                            bio_bot_plan,
-                            hproc=pi.hProcess,
-                            hthread=pi.hThread,
-                            authority=bio_authority,
-                            construct_fname=_pve_construct_fname,
-                            find_field=_pve_find_field,
-                            read_u32=read_u32,
-                            invoke_addbots=lambda game_info: (
-                                invoke_verified_bio_addbots_on_game_thread(
-                                    pi.hProcess, pi.hThread, game_info
+                        if bio_controller_probe_enabled:
+                            gi = int(bio_authority.get("game_info") or 0)
+                            # The original human may join a few seconds after
+                            # SESSION_READY. Wait for the actual Bio controller,
+                            # PRI/session and possessed Pawn before attempting
+                            # one sessionless engine actor-spawn experiment.
+                            deadline = time.monotonic() + 20.0
+                            while time.monotonic() < deadline and process_alive(pi.hProcess):
+                                existing = scan_native_bot_controllers(
+                                    pi.hProcess, final_gworld, gi,
+                                    read_u32=read_u32, read_remote=read_remote,
                                 )
-                            ),
-                            process_alive=process_alive,
-                            census_bots=lambda: scan_native_bot_controllers(
-                                pi.hProcess, final_gworld,
-                                int(bio_authority.get("game_info") or 0),
+                                humans = existing.get("bio_player_controllers", [])
+                                if (
+                                    existing.get("status") == "native_actor_census_completed"
+                                    and len(humans) == 1
+                                    and humans[0].get("class") == "TGBioPlayerController"
+                                    and humans[0].get("pawn")
+                                    and humans[0].get("has_player_replication_info")
+                                    and humans[0].get("has_session_player_object")
+                                    and read_u32(pi.hProcess, gi + 0x240) == 1
+                                    and read_u32(pi.hProcess, gi + 0x244) == 0
+                                ):
+                                    break
+                                time.sleep(0.25)
+                            bot_probe = run_one_bio_controller_creation(
+                                mode_id=int(args.mode_id),
+                                game_info=gi,
+                                hproc=pi.hProcess,
                                 read_u32=read_u32,
                                 read_remote=read_remote,
-                            ),
-                            publish=publish_bio_probe,
-                        )
-                        # Opt-in NEW base-GameInfo + UTBot native Pawn path.
-                        # The known-broken Bio override is not used here.
-                        # Default off until the user requests an isolated
-                        # AFDEV live test; all internal stages fail closed.
-                        if os.environ.get("AF_BIO_NATIVE_PAWN_PROBE", "0").strip() == "1":
-                            if bot_probe.get("status") != "native_addbots_count_increased_unverified":
-                                bot_probe["pawn_activation"] = {
-                                    "status": "blocked_stock_bot_not_verified",
-                                }
-                            else:
-                                gi = int(bio_authority.get("game_info") or 0)
-                                bot_probe["pawn_activation"] = run_one_bio_pawn_activation(
-                                    mode_id=int(args.mode_id),
-                                    game_info=gi,
-                                    hproc=pi.hProcess,
-                                    read_u32=read_u32,
-                                    read_remote=read_remote,
-                                    census=lambda: scan_native_bot_controllers(
-                                        pi.hProcess, final_gworld, gi,
-                                        read_u32=read_u32,
-                                        read_remote=read_remote,
-                                    ),
-                                    invoke=lambda actor, sig, buf, label, return_offset=None: (
-                                        _invoke_checked_bio_gameinfo_function(
-                                            pi.hProcess, pi.hThread, actor,
-                                            sig, 0, label,
-                                            payload=buf,
-                                            return_offset=return_offset,
-                                        )
-                                    ),
-                                    publish=lambda detail: publish_bio_probe({
-                                        **bot_probe, "pawn_activation": detail,
-                                    }),
-                                )
-                            publish_bio_probe(bot_probe)
-                        # Separate, opt-in original inventory initialization.
-                        # The original Bio game logged failed AddInventoryFor
-                        # against a null Pawn before our base spawn. We can
-                        # now invoke the inherited PVP inventory method once
-                        # on a genuinely possessed Pawn, but ONLY when the
-                        # native PRI team + bag and script ABI are verified.
-                        # Default disabled; no direct UProperty writes.
-                        if os.environ.get("AF_BIO_NATIVE_INVENTORY_PROBE", "0").strip() == "1":
-                            activation = bot_probe.get("pawn_activation") or {}
-                            if (
-                                activation.get("status")
-                                != "native_pawn_possession_observed_client_unverified"
-                                or activation.get("observed_native_bot_pawn") is not True
-                            ):
-                                bot_probe["inventory_activation"] = {
-                                    "status": "blocked_no_verified_native_bio_pawn",
-                                    "attempted_inventory_calls": 0,
-                                }
-                            else:
-                                gi = int(bio_authority.get("game_info") or 0)
-                                bot_probe["inventory_activation"] = run_one_bio_inventory_initialization(
-                                    mode_id=int(args.mode_id),
-                                    game_info=gi,
-                                    hproc=pi.hProcess,
-                                    read_u32=read_u32,
-                                    read_remote=read_remote,
-                                    census=lambda: scan_native_bot_controllers(
-                                        pi.hProcess, final_gworld, gi,
-                                        read_u32=read_u32,
-                                        read_remote=read_remote,
-                                    ),
-                                    invoke=lambda actor, sig, buf, label: (
-                                        _invoke_checked_bio_gameinfo_function(
-                                            pi.hProcess, pi.hThread, actor,
-                                            sig, 0, label, payload=buf,
-                                        )
-                                    ),
-                                    publish=lambda detail: publish_bio_probe({
-                                        **bot_probe, "inventory_activation": detail,
-                                    }),
-                                )
-                            publish_bio_probe(bot_probe)
+                                census=lambda: scan_native_bot_controllers(
+                                    pi.hProcess, final_gworld, gi,
+                                    read_u32=read_u32, read_remote=read_remote,
+                                ),
+                                invoke=lambda actor, sig, buf, label, return_offset=None: (
+                                    _invoke_checked_bio_gameinfo_function(
+                                        pi.hProcess, pi.hThread, actor,
+                                        sig, 0, label, payload=buf,
+                                        return_offset=return_offset,
+                                    )
+                                ),
+                                publish=publish_bio_probe,
+                            )
                             print(
-                                "[AFDEV-BIO-BOT] native inventory experiment: "
-                                + str(bot_probe["inventory_activation"].get("status")),
+                                "[AFDEV-BIO-BOT] Bio controller-only stage: "
+                                + str(bot_probe.get("status")),
                                 flush=True,
                             )
-                        # A genuine native TGTeamBot was created in the
-                        # October 21 Bio run, but it had no Pawn. A second
-                        # experimental step can ask the ORIGINAL Bio GameInfo
-                        # to RestartPlayer(bot). Never retry on an invalid
-                        # pointer, unverified pawn state or missing PRI.
-                        if os.environ.get("AF_BIO_BOT_RESTART", "0").strip() == "1":
-                            bot_probe["restart_status"] = "preflight"
-                            publish_bio_probe(bot_probe)
-                            current_census = scan_native_bot_controllers(
-                                pi.hProcess, final_gworld,
-                                int(bio_authority.get("game_info") or 0),
-                                read_u32=read_u32, read_remote=read_remote,
+                        else:
+                            bot_probe = run_native_probe(
+                                bio_bot_plan,
+                                hproc=pi.hProcess,
+                                hthread=pi.hThread,
+                                authority=bio_authority,
+                                construct_fname=_pve_construct_fname,
+                                find_field=_pve_find_field,
+                                read_u32=read_u32,
+                                invoke_addbots=lambda game_info: (
+                                    invoke_verified_bio_addbots_on_game_thread(
+                                        pi.hProcess, pi.hThread, game_info
+                                    )
+                                ),
+                                process_alive=process_alive,
+                                census_bots=lambda: scan_native_bot_controllers(
+                                    pi.hProcess, final_gworld,
+                                    int(bio_authority.get("game_info") or 0),
+                                    read_u32=read_u32,
+                                    read_remote=read_remote,
+                                ),
+                                publish=publish_bio_probe,
                             )
-                            candidates = [
-                                actor for actor in current_census.get("bot_controllers", [])
-                                if actor.get("class") == "TGTeamBot"
-                                and actor.get("pawn_status") == "not_possessed"
-                                and actor.get("pri_pointer")
-                            ]
-                            if (
-                                # Original Bio ChoosePlayerStart and
-                                # SpawnDefaultPawnFor explicitly use
-                                # TGBioPlayerController dynamic casts. A
-                                # TGTeamBot in mode 516/521 is not that
-                                # controller type, and live RestartPlayer
-                                # attempts already produced no Pawn. Do not
-                                # repeat this ineffective injected call.
-                                int(args.mode_id) in (516, 521)
-                                or current_census.get("status") != "native_actor_census_completed"
-                                or len(candidates) != 1
-                                or current_census.get("recognized_bot_controllers") != 1
-                                or current_census.get("possessed_bot_pawns") != 0
-                                or read_u32(pi.hProcess, int(bio_authority["game_info"]) + 0x244) != 1
-                            ):
-                                bot_probe["restart_status"] = (
-                                    "blocked_bio_controller_type_mismatch"
-                                    if int(args.mode_id) in (516, 521)
-                                    else "blocked_invalid_native_bot_state"
-                                )
-                                bot_probe["restart_census"] = current_census
-                                bot_probe["restart_reason"] = (
-                                    "Original Bio scripts cast to TGBioPlayerController; "
-                                    "native AddBots creates TGTeamBot. "
-                                    "The previously tested RestartPlayer call "
-                                    "did not create a Pawn."
-                                    if int(args.mode_id) in (516, 521)
-                                    else "native bot state failed validation"
-                                )
-                            else:
-                                controller = int(candidates[0]["controller"], 16)
-                                bot_probe["restart_status"] = "dispatching_original_restartplayer"
-                                bot_probe["restart_census_before"] = current_census
-                                publish_bio_probe(bot_probe)
-                                try:
-                                    bot_probe["restart_call"] = invoke_verified_bio_restart_on_game_thread(
-                                        pi.hProcess, pi.hThread,
-                                        int(bio_authority["game_info"]), controller,
-                                        lambda: scan_native_bot_controllers(
-                                            pi.hProcess, final_gworld,
-                                            int(bio_authority["game_info"]),
+                            # Opt-in NEW base-GameInfo + UTBot native Pawn path.
+                            # The known-broken Bio override is not used here.
+                            # Default off until the user requests an isolated
+                            # AFDEV live test; all internal stages fail closed.
+                            if os.environ.get("AF_BIO_NATIVE_PAWN_PROBE", "0").strip() == "1":
+                                if bot_probe.get("status") != "native_addbots_count_increased_unverified":
+                                    bot_probe["pawn_activation"] = {
+                                        "status": "blocked_stock_bot_not_verified",
+                                    }
+                                else:
+                                    gi = int(bio_authority.get("game_info") or 0)
+                                    bot_probe["pawn_activation"] = run_one_bio_pawn_activation(
+                                        mode_id=int(args.mode_id),
+                                        game_info=gi,
+                                        hproc=pi.hProcess,
+                                        read_u32=read_u32,
+                                        read_remote=read_remote,
+                                        census=lambda: scan_native_bot_controllers(
+                                            pi.hProcess, final_gworld, gi,
                                             read_u32=read_u32,
                                             read_remote=read_remote,
                                         ),
+                                        invoke=lambda actor, sig, buf, label, return_offset=None: (
+                                            _invoke_checked_bio_gameinfo_function(
+                                                pi.hProcess, pi.hThread, actor,
+                                                sig, 0, label,
+                                                payload=buf,
+                                                return_offset=return_offset,
+                                            )
+                                        ),
+                                        publish=lambda detail: publish_bio_probe({
+                                            **bot_probe, "pawn_activation": detail,
+                                        }),
                                     )
-                                    bot_probe["restart_status"] = "native_restart_returned_unverified"
-                                    publish_bio_probe(bot_probe)
-                                    samples = []
-                                    for delay in (0.15, 0.35, 0.70, 1.10):
-                                        time.sleep(delay)
-                                        snapshot = scan_native_bot_controllers(
-                                            pi.hProcess, final_gworld,
-                                            int(bio_authority["game_info"]),
+                                publish_bio_probe(bot_probe)
+                            # Separate, opt-in original inventory initialization.
+                            # The original Bio game logged failed AddInventoryFor
+                            # against a null Pawn before our base spawn. We can
+                            # now invoke the inherited PVP inventory method once
+                            # on a genuinely possessed Pawn, but ONLY when the
+                            # native PRI team + bag and script ABI are verified.
+                            # Default disabled; no direct UProperty writes.
+                            if os.environ.get("AF_BIO_NATIVE_INVENTORY_PROBE", "0").strip() == "1":
+                                activation = bot_probe.get("pawn_activation") or {}
+                                if (
+                                    activation.get("status")
+                                    != "native_pawn_possession_observed_client_unverified"
+                                    or activation.get("observed_native_bot_pawn") is not True
+                                ):
+                                    bot_probe["inventory_activation"] = {
+                                        "status": "blocked_no_verified_native_bio_pawn",
+                                        "attempted_inventory_calls": 0,
+                                    }
+                                else:
+                                    gi = int(bio_authority.get("game_info") or 0)
+                                    bot_probe["inventory_activation"] = run_one_bio_inventory_initialization(
+                                        mode_id=int(args.mode_id),
+                                        game_info=gi,
+                                        hproc=pi.hProcess,
+                                        read_u32=read_u32,
+                                        read_remote=read_remote,
+                                        census=lambda: scan_native_bot_controllers(
+                                            pi.hProcess, final_gworld, gi,
                                             read_u32=read_u32,
                                             read_remote=read_remote,
-                                        )
-                                        samples.append(snapshot)
-                                        if snapshot.get("possessed_bot_pawns", 0) > 0:
-                                            break
-                                    bot_probe["restart_census_samples"] = samples
-                                    bot_probe["restart_observed_pawn"] = any(
-                                        s.get("status") == "native_actor_census_completed"
-                                        and s.get("possessed_bot_pawns", 0) > 0
-                                        for s in samples
+                                        ),
+                                        invoke=lambda actor, sig, buf, label: (
+                                            _invoke_checked_bio_gameinfo_function(
+                                                pi.hProcess, pi.hThread, actor,
+                                                sig, 0, label, payload=buf,
+                                            )
+                                        ),
+                                        publish=lambda detail: publish_bio_probe({
+                                            **bot_probe, "inventory_activation": detail,
+                                        }),
                                     )
+                                publish_bio_probe(bot_probe)
+                                print(
+                                    "[AFDEV-BIO-BOT] native inventory experiment: "
+                                    + str(bot_probe["inventory_activation"].get("status")),
+                                    flush=True,
+                                )
+                            # A genuine native TGTeamBot was created in the
+                            # October 21 Bio run, but it had no Pawn. A second
+                            # experimental step can ask the ORIGINAL Bio GameInfo
+                            # to RestartPlayer(bot). Never retry on an invalid
+                            # pointer, unverified pawn state or missing PRI.
+                            if os.environ.get("AF_BIO_BOT_RESTART", "0").strip() == "1":
+                                bot_probe["restart_status"] = "preflight"
+                                publish_bio_probe(bot_probe)
+                                current_census = scan_native_bot_controllers(
+                                    pi.hProcess, final_gworld,
+                                    int(bio_authority.get("game_info") or 0),
+                                    read_u32=read_u32, read_remote=read_remote,
+                                )
+                                candidates = [
+                                    actor for actor in current_census.get("bot_controllers", [])
+                                    if actor.get("class") == "TGTeamBot"
+                                    and actor.get("pawn_status") == "not_possessed"
+                                    and actor.get("pri_pointer")
+                                ]
+                                if (
+                                    # Original Bio ChoosePlayerStart and
+                                    # SpawnDefaultPawnFor explicitly use
+                                    # TGBioPlayerController dynamic casts. A
+                                    # TGTeamBot in mode 516/521 is not that
+                                    # controller type, and live RestartPlayer
+                                    # attempts already produced no Pawn. Do not
+                                    # repeat this ineffective injected call.
+                                    int(args.mode_id) in (516, 521)
+                                    or current_census.get("status") != "native_actor_census_completed"
+                                    or len(candidates) != 1
+                                    or current_census.get("recognized_bot_controllers") != 1
+                                    or current_census.get("possessed_bot_pawns") != 0
+                                    or read_u32(pi.hProcess, int(bio_authority["game_info"]) + 0x244) != 1
+                                ):
                                     bot_probe["restart_status"] = (
-                                        "native_restart_pawn_observed_unverified"
-                                        if bot_probe["restart_observed_pawn"] else
-                                        "native_restart_no_pawn_observed"
+                                        "blocked_bio_controller_type_mismatch"
+                                        if int(args.mode_id) in (516, 521)
+                                        else "blocked_invalid_native_bot_state"
                                     )
-                                except Exception as exc:
-                                    bot_probe["restart_status"] = "native_restart_failed"
-                                    bot_probe["restart_error"] = f"{type(exc).__name__}: {exc}"
-                            publish_bio_probe(bot_probe)
+                                    bot_probe["restart_census"] = current_census
+                                    bot_probe["restart_reason"] = (
+                                        "Original Bio scripts cast to TGBioPlayerController; "
+                                        "native AddBots creates TGTeamBot. "
+                                        "The previously tested RestartPlayer call "
+                                        "did not create a Pawn."
+                                        if int(args.mode_id) in (516, 521)
+                                        else "native bot state failed validation"
+                                    )
+                                else:
+                                    controller = int(candidates[0]["controller"], 16)
+                                    bot_probe["restart_status"] = "dispatching_original_restartplayer"
+                                    bot_probe["restart_census_before"] = current_census
+                                    publish_bio_probe(bot_probe)
+                                    try:
+                                        bot_probe["restart_call"] = invoke_verified_bio_restart_on_game_thread(
+                                            pi.hProcess, pi.hThread,
+                                            int(bio_authority["game_info"]), controller,
+                                            lambda: scan_native_bot_controllers(
+                                                pi.hProcess, final_gworld,
+                                                int(bio_authority["game_info"]),
+                                                read_u32=read_u32,
+                                                read_remote=read_remote,
+                                            ),
+                                        )
+                                        bot_probe["restart_status"] = "native_restart_returned_unverified"
+                                        publish_bio_probe(bot_probe)
+                                        samples = []
+                                        for delay in (0.15, 0.35, 0.70, 1.10):
+                                            time.sleep(delay)
+                                            snapshot = scan_native_bot_controllers(
+                                                pi.hProcess, final_gworld,
+                                                int(bio_authority["game_info"]),
+                                                read_u32=read_u32,
+                                                read_remote=read_remote,
+                                            )
+                                            samples.append(snapshot)
+                                            if snapshot.get("possessed_bot_pawns", 0) > 0:
+                                                break
+                                        bot_probe["restart_census_samples"] = samples
+                                        bot_probe["restart_observed_pawn"] = any(
+                                            s.get("status") == "native_actor_census_completed"
+                                            and s.get("possessed_bot_pawns", 0) > 0
+                                            for s in samples
+                                        )
+                                        bot_probe["restart_status"] = (
+                                            "native_restart_pawn_observed_unverified"
+                                            if bot_probe["restart_observed_pawn"] else
+                                            "native_restart_no_pawn_observed"
+                                        )
+                                    except Exception as exc:
+                                        bot_probe["restart_status"] = "native_restart_failed"
+                                        bot_probe["restart_error"] = f"{type(exc).__name__}: {exc}"
+                                publish_bio_probe(bot_probe)
                     except Exception as exc:
                         bot_probe = {
                             "status": "error",
