@@ -574,3 +574,37 @@ After the single original `SpawnDefaultPawnFor` call, the stage **rechecks the s
 - **No speculative `AddInventoryFor`, `RestartPlayer`, team override, fake UPlayer/session, client-load flag write, guessed weapon actor, or automatic round-respawn call** has been added. The pre-existing generic TGTeamBot inventory approach cannot be blindly reused when this Bio controller's real Team and loadout are absent.
 
 **Verification status:** Source changes were pushed and read back through GitHub, with bounded original code paths inspected; new remote/runtime behavior has **not** been tested. Next engineering step is to inspect the newly saved original controller scripts and the original read-only Bio PRI loadout evidence from the next run before implementing a verified server-only team/loadout initializer and original round transition. The next gameplay test is **not** justified solely to confirm this diagnosis; run only after a materially new, ABI-verified native initialization approach is ready. Python Advanced AI remains offline and does not control the matched Pawn.
+
+## Nineteenth milestone — opt-in server-side Bio round reset recovery (2026-10-21)
+
+**Prior live evidence only:** PID 12848, no new Windows live run yet. The original Bio PlayerController 0x24F2F000 possessed a human Pawn without weapons, was infected into a real 4000 HP Hulk zombie with real Hulk claw, and became Pawn-less at the following original TGRoundMatch.ResetRoundLevel. Its Player/UPlayer remains absent and original bWaitingLoadingProcessComplete stays true.
+
+**New implementation:** `tools/server_spawner/afdev_bio_pc_round_respawn.py`, invoked by the existing AFDEV loader only if all four explicit opt-in settings are provided: `AF_BIO_BOT_COUNT=1`; `AF_BIO_PLAYER_CONTROLLER_PROBE=1`; `AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE=1`; `AF_BIO_PC_ROUND_RESPAWN_PROBE=1`. Older `AF_BIO_NATIVE_PAWN_PROBE`, `AF_BIO_NATIVE_INVENTORY_PROBE` and `AF_BIO_BOT_RESTART` must remain unset.
+
+The state machine requires (1) a previously verified original sessionless Bio controller/Pawn, (2) authoritative infection into `TGBioHulkZombie_Content` with the same controller and original Team 1, (3) natural engine round reset to Team 0 with Pawn NULL, (4) **two stable read-only observations** of the reset and genuine authenticated human still possessing a fresh original human Pawn with Team 0, (5) GameInfo.NumPlayers=1 / NumBots=0, and (6) a real `TGBioPlayerStart`. It makes **at most one** original `GameInfo.SpawnDefaultPawnFor(NewPlayer, StartSpot)` call using exact original 12-byte ABI, 286-byte script, flags 0x00820002. If needed and ownership remains unclaimed, it makes one original `TGPlayerController.Possess(inPawn, false)` with exact 8-byte ABI, 51-byte script, flags 0x00020802. All actor ownership is rechecked. Any altered session, team, human Pawn, mismatched actor or count fails closed. No fake UPlayer, team, inventory, UIN, loading-complete flag, forced restart loop, class modification, or repeated spawn.
+
+**Verification:** GitHub branch source was pushed and read back. The Linux NiZhanTest MCP inspected original historical AFDEV Windows dump `/home/nzbuild/tgameafdevdump/TGame_AFDEV.DMP`. Python 3.12 syntax checks passed for updated AFDevLoader, native census and round-respawn module; minimal offline state-machine mock verified exactly one attempt after infection and stable reset. No live AFDEV test has yet validated the new round recovery, and no advanced Python AI currently controls this new PC.
+
+**Additional original inventory ABI findings from the read-only dump:**
+- `TGPVPGame.AddInventoryFor(PlayerPawn)`: 4B parameters, 1771B original script. It references original PVP PRI CharInfo, bag selection, and inventory list; never invoke it on a sessionless controller without a valid reflected loadout.
+- `TGGame.AddDefaultInventoryEx(PlayerPawn, Count)`: 8B parameters, 763B script, flags 0x00024002. Original bytecode references GameInfo.DefaultInventory and InventoryManager class creation. Historical dump does not tell whether a live Bio 516 TGBioMatch actually configures defaults.
+- `GameInfo.AddDefaultInventory(P)`: 4B parameters, 126B script, flags 0x00020802. Function existence is not proof of actual inventory.
+- Added bounded read-only `gameinfo_default_inventory` count and original Inventory subclass names to native census, alongside prior Bio controller PRI equipment count. No weapon-creation code has been enabled for sessionless Bio PC.
+
+**NEXT ISOLATED LIVE TEST:**
+
+```powershell
+cd "D:\AssaultFirePH - Copy\af-emulator-main Original"
+git switch feature/intelligent-match-bots
+git pull --ff-only origin feature/intelligent-match-bots
+$env:AF_BIO_BOT_COUNT = "1"
+$env:AF_BIO_PLAYER_CONTROLLER_PROBE = "1"
+$env:AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE = "1"
+$env:AF_BIO_PC_ROUND_RESPAWN_PROBE = "1"
+Remove-Item Env:AF_BIO_NATIVE_PAWN_PROBE -ErrorAction SilentlyContinue
+Remove-Item Env:AF_BIO_NATIVE_INVENTORY_PROBE -ErrorAction SilentlyContinue
+Remove-Item Env:AF_BIO_BOT_RESTART -ErrorAction SilentlyContinue
+py -3.12 .\server\assaultfire_server_v143b.py --server-only
+```
+
+Enter one Mutation/Horror City match, infect the experimental human, and observe the next round. Stop after any crash or unexpected native effect; do not auto-retry. Collect the latest `BIO_NATIVE_*.json`, `BIO_LIFECYCLE_*.json`, and AFDEV plaintext. Watch `bio_pc_round_respawn.status` and `[AFDEV-BIO-BOT] One-shot round recovery:`. This is a new experiment, not a proven respawn fix. Human inventory and round-compatible Python AI remain unimplemented; do not interpret Pawn possession as a functional bot.
