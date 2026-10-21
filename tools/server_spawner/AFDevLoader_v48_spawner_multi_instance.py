@@ -7950,14 +7950,26 @@ def main():
                                     "[AFDEV-BIO-BOT] One-shot round recovery: "
                                     + str(status.get("status")), flush=True,
                                 )
-                        # Check a known native round reset promptly after
-                        # infection; the standard 1s cadence remains outside
-                        # the short, explicitly opt-in recovery window.
+                        if zombie_revive_probe is not None and not zombie_revive_probe.finished:
+                            previous_zombie = zombie_revive_probe.zombie_seen
+                            result = zombie_revive_probe.poll()
+                            if zombie_revive_probe.finished or (
+                                zombie_revive_probe.zombie_seen and not previous_zombie
+                            ):
+                                print(
+                                    "[AFDEV-BIO-BOT] Original mutant revival: "
+                                    + str(result.get("status")), flush=True,
+                                )
+                        # Poll 200ms only around a verified pending original
+                        # mutant death/round reset; normal load stays at 1s.
                         time.sleep(
                             0.2 if (
-                                bio_round_probe is not None
-                                and bio_round_probe.saw_zombie
-                                and not bio_round_probe.done
+                                (bio_round_probe is not None
+                                 and bio_round_probe.saw_zombie
+                                 and not bio_round_probe.done)
+                                or (zombie_revive_probe is not None
+                                    and zombie_revive_probe.zombie_seen
+                                    and not zombie_revive_probe.finished)
                             ) else 1.0
                         )
                 finally:
