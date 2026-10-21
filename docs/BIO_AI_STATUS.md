@@ -608,3 +608,57 @@ py -3.12 .\server\assaultfire_server_v143b.py --server-only
 ```
 
 Enter one Mutation/Horror City match, infect the experimental human, and observe the next round. Stop after any crash or unexpected native effect; do not auto-retry. Collect the latest `BIO_NATIVE_*.json`, `BIO_LIFECYCLE_*.json`, and AFDEV plaintext. Watch `bio_pc_round_respawn.status` and `[AFDEV-BIO-BOT] One-shot round recovery:`. This is a new experiment, not a proven respawn fix. Human inventory and round-compatible Python AI remain unimplemented; do not interpret Pawn possession as a functional bot.
+
+## Twentieth milestone — PID 3200 live login comparison; faster round recovery and server-owned weapon experiment (2026-10-21)
+
+**Use ONLY most recent live attempt:** PID 3200, files `LaunchPlaintext(20261021-162224).log`, `BIO_NATIVE_room-1-slot-0_PID3200_20261021-162209-210696.json`, `BIO_LIFECYCLE_room-1-slot-0_PID3200_20261021-162209-990424.json`. The plaintext file concatenates **three separate runs** starting 19:29:11, 19:40:04 and 20:21:46; previous first two sections were discarded when diagnosing PID 3200.
+
+### Real-player sequence proven by last log segment
+
+- At **20:22:02.626** the server runs `TGGame::Login` for the real network client, creates `TGBioPlayerController_0`, and runs `TGGame::PostLogin`. The original game then receives two equipment sync-array segments. Real human PRI has **24 equipped/avatar entries**, team **UTTeamInfo_0**, bag **0**, and **UPlayer session present**.
+- At **20:22:04.376** real network client reports `NotifyClientLoadingProcessComplete`, immediately followed by `ChoosePlayerStart`, `TGBioMatch.RestartPlayer` and native `TGBioPlayerPawn_Content` spawn. During **20:22:04.399–04.435** the original inventory system creates `TGWeap_QBS09_Content`, `TGWeap_CompoundBow_Content`, and `TGWeap_WJQworker_Content`.
+- At **20:22:36.302** the next round `TGRoundMatch.ResetRoundLevel` calls `RestartPlayer` for BOTH controllers. Genuine human gets `ChoosePlayerStart` and a new original Pawn by **20:22:36.303**, with all 3 original weapons created by **20:22:36.335**. Experimental `TGBioPlayerController_1` is still rejected by `Server want to RestartPlayer, but Client is not loading complete`.
+- PID 3200 lifecycle independently shows experimental PC **0x2578F000**, initial Pawn **0x255A8C00**, 100 HP and original inventory manager **without Weapon/InventoryChain**. Its PRI had **zero equipment items**, **bag -1**, **Team NULL**, **no UPlayer**, and waiting-loading-complete=true; none of the 24 real user equipment entries were present. After infection it became original 4000 HP Hulk zombie with native Hulk claw and Team 1. At round reset ~27.2 seconds it became Pawn NULL / Team 0 / bag 0. At ~34.1 seconds it possessed next-round human Pawn **0x259F8C00**, still **no weapon**. AFDEV plaintext confirms `TGBioPlayerPawn_Content_3` spawned at **20:22:41.245**, and its original `NotifyTeamChanged` initialization occurred at **20:22:42.495**. This is ~6 seconds slower than original login/player respawn.
+- **Root cause:** the implementation previously bypassed legitimate `Login`/`PostLogin`/`NotifyClientLoadingProcessComplete` and had no original team or equipment synced into bot PRI. It is NOT a registered network player (`NumPlayers=1`, `NumBots=0`). Do not pretend direct `SpawnPlayerController` recreates a network login or clone a real UPlayer/UIN.
+
+### Original AFDEV dump function evidence
+
+The NiZhanTest read-only Win32 minidump UFunction/property scan confirmed exact original signatures:
+- `TGGame.BotLogin(BotUin: string, BotName: string, TeamIndex: int)` has 28-byte parameters and 156-byte script, but this is part of the generic stock bot path; that path produces incompatible `TGTeamBot`, not a Bio `TGBioPlayerController`. **Do not call blindly.**
+- `TGTeamGame.SetTeam(Other: Object, NewTeam: Object, bNewTeam: bool)` has 12-byte parameters, 563-byte script, flags `0x00020002`. Enables server-side assignment to an EXISTING native `UTTeamInfo_0` actor, independent of account sessions.
+- `InventoryManager.CreateInventory(NewInventoryItemClass: Class, bDoNotActivate: bool, ReturnValue: Object)` has 12-byte parameters, 925-byte script, flags `0x00024102`.
+- `TGInventoryManager.SwitchToBestWeapon(bForceADifferentWeapon: bool)` has 4-byte parameters, 299-byte script, flags `0x00024102`.
+
+### Experimental branch implementation, OFF by default
+
+**Faster round:** `afdev_bio_pc_round_respawn.py` now reuses the original `GameInfo.SpawnDefaultPawnFor` / `TGPlayerController.Possess` signatures that were exhaustively reflected and preflighted during the first spawn in the same PID. It rechecks UFunction vtable, script length, parameter count, flags and native thunk before dispatch, and **never guesses a stale function pointer**. After infection, loader polls at 0.2s rather than 1s until round reset; existing two-stable-census and original-human ownership checks remain. This may reduce but does not guarantee zero recovery latency, because safe original actor census and native ProcessEvent still take real time.
+
+**Team:** new `afdev_bio_pc_team_setup.py`, only enabled with `AF_BIO_PC_TEAM_SETUP_PROBE=1`. Before the first Pawn, it requires a sessionless original Bio PC, genuine authenticated human, human PRI Team 0 of original `UTTeamInfo` class, an unchanged real human Pawn, no existing bot team, and `NumPlayers=1/NumBots=0`. It obtains **the original shared TeamInfo actor reference** through read-only UProperty reflection and calls original `TGTeamGame.SetTeam` ONCE; never copies UIN/client/login/player inventory or directly patches Team field. Verifies Team0 assignment and that the real player remains untouched. If team preflight fails, the loader blocks the subsequent Pawn experiment.
+
+**Weapon:** new `afdev_bio_pc_weapon_bootstrap.py`, only enabled with `AF_BIO_PC_WEAPON_BOOTSTRAP=1` together with team and Pawn stages. It requires a real original human Pawn and already-owned original human weapon *UClass* from that Pawn's InventoryChain, plus a distinct genuine sessionless original Bio PC with Team0, an otherwise empty PRI equipment array, and a possessed human Pawn with a native `TGBioPlayerInventoryManager` but **no** Weapon/InventoryChain. Verifies source class inherits original `Weapon` and `Inventory` and is named `TGWeap_*`. It calls **original InventoryManager.CreateInventory** on the BOT'S OWN manager with a class reference (new independent inventory actor), not a copied weapon object, item ID, account record, login or session. If the new chain exists without a selected weapon, it conditionally invokes **original TGInventoryManager.SwitchToBestWeapon(false)** once with full ABI, ownership and team guards. Failures are reported; **weapons/equip remain unverified until a native live test**.
+
+**Round-two inventory:** If the new round recovery observes a re-possessed human Pawn, loader invokes the same one-shot weapon bootstrap on that new Pawn, never a duplicate within a round. All experiments are strict opt-in.
+
+**Persistent diagnostics:** New `runtime/bio-bot-captures/BIO_PROGRESS_<instance>_PID<id>.json` mirrors the live `bio_pc_team_setup`, `bio_pc_weapon_bootstrap`, `bio_pc_round_respawn` and `bio_pc_round_weapon_bootstrap` checkpoints. This file survives ephemeral session TEMP cleanup. Older `BIO_NATIVE_*` is only a point-in-time capture and must not be treated as final round outcome.
+
+**Remaining unverified blockers:** weapon creation/selection might fail because the original inventory path requires other Bio match state; previous native census `gameinfo_default_inventory` reported `invalid_original_inventory_array`, now exports count/capacity for a trustworthy next diagnosis. The bot still has **no connected network session** and does not increment match player counters; it is not yet an initialized match participant, and Python tactical AI still has no Pawn actuator.
+
+### Next one-match local test (risk: native calls can crash AFDEV)
+
+```powershell
+cd "D:\AssaultFirePH - Copy\af-emulator-main Original"
+git switch feature/intelligent-match-bots
+git pull --ff-only origin feature/intelligent-match-bots
+$env:AF_BIO_BOT_COUNT = "1"
+$env:AF_BIO_PLAYER_CONTROLLER_PROBE = "1"
+$env:AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE = "1"
+$env:AF_BIO_PC_TEAM_SETUP_PROBE = "1"
+$env:AF_BIO_PC_WEAPON_BOOTSTRAP = "1"
+$env:AF_BIO_PC_ROUND_RESPAWN_PROBE = "1"
+Remove-Item Env:AF_BIO_NATIVE_PAWN_PROBE -ErrorAction SilentlyContinue
+Remove-Item Env:AF_BIO_NATIVE_INVENTORY_PROBE -ErrorAction SilentlyContinue
+Remove-Item Env:AF_BIO_BOT_RESTART -ErrorAction SilentlyContinue
+py -3.12 .\server\assaultfire_server_v143b.py --server-only
+```
+
+Enter one Mutation/Horror City match, note whether first-round bot has a weapon and whether round-two bot immediately returns armed. If the game crashes, hangs or unexpectedly affects the human session, stop; do not repeat automatically. Upload the NEW `BIO_PROGRESS_*.json`, `BIO_LIFECYCLE_*.json` and AFDEV plaintext from this same PID. If the progress file says `blocked_*` or `original_create_returned_no_bot_inventory`, diagnose the returned native state rather than bypass guards or impersonate a human session.
