@@ -122,6 +122,74 @@ def analyze_capture(snapshot):
         edge for edge in call_edges
         if edge["caller"].endswith(".RestartPlayer")
     ]
+
+    # The stock Bot controller class must not be confused with the Bio
+    # player controller required by the original script's EX_DynamicCast.
+    # Read only exact, symbol-resolved EX_DynamicCast(0x2E)+64-bit operands
+    # in selected functions, not arbitrary class-name string occurrences.
+    cast_inventory = []
+    symbol_table = snapshot.get("script_symbol_references", {}).get("symbols", {})
+    for pointer_text, symbol in symbol_table.items():
+        if (
+            not isinstance(symbol, dict)
+            or symbol.get("class") != "Class"
+            or "Controller" not in str(symbol.get("name", ""))
+        ):
+            continue
+        try:
+            pointer = int(pointer_text, 16)
+        except (ValueError, TypeError):
+            continue
+        token = b"\\x2e" + struct.pack("<Q", pointer)
+        for method in (
+            "TGBioMatch.RestartPlayer",
+            "TGBioMatch.SpawnDefaultPawnFor",
+            "TGBioMatch.ChoosePlayerStart",
+            "TGTeamGame.RestartPlayer",
+            "TGGame.RestartPlayer",
+        ):
+            script = scripts.get(method)
+            if script is None:
+                continue
+            raw_script = script[1]
+            offset = raw_script.find(token)
+            while offset >= 0:
+                cast_inventory.append({
+                    "method": method,
+                    "target_class": symbol["name"],
+                    "bytecode_offset": offset,
+                    "opcode": "0x2E EX_DynamicCast",
+                })
+                offset = raw_script.find(token, offset + 1)
+
+    bots = snapshot.get("native_census", {}).get("bot_controllers", [])
+    bot_class = bots[0].get("class") if len(bots) == 1 else None
+    expected_bio_casts = [
+        item for item in cast_inventory
+        if item["target_class"] == "TGBioPlayerController"
+        and item["method"] in (
+            "TGBioMatch.ChoosePlayerStart",
+            "TGBioMatch.SpawnDefaultPawnFor",
+        )
+    ]
+    controller_compatibility = {
+        "native_bot_controller_class": bot_class,
+        "dynamic_casts": cast_inventory,
+        "bio_player_controller_casts": len(expected_bio_casts),
+        "diagnosis": (
+            "bio_specific_controller_casts_vs_stock_bot_class"
+            if bot_class == "TGTeamBot" and expected_bio_casts
+            else "insufficient_controller_cast_evidence"
+        ),
+        "confirmed_blocking_branch": False,
+        "reason": (
+            "Bio ChoosePlayerStart/SpawnDefaultPawnFor explicitly cast to "
+            "TGBioPlayerController, but AddBots creates TGTeamBot. "
+            "This is strong evidence of a controller-type mismatch; "
+            "the captured bytecode alone does not prove which condition "
+            "executed. Never force a PlayerController cast or Pawn pointer."
+        ),
+    }
     bot_probe = snapshot.get("bot_probe", {})
     native_census = snapshot.get("native_census", {})
     return {
@@ -130,6 +198,7 @@ def analyze_capture(snapshot):
         "mode_id": snapshot["mode_id"],
         "map": snapshot.get("map"),
         "stock_bot_eligibility": gate,
+        "controller_compatibility": controller_compatibility,
         "native_observation": {
             "recognized_bot_controllers": native_census.get(
                 "recognized_bot_controllers"
@@ -148,11 +217,13 @@ def analyze_capture(snapshot):
         "script_string_literals": warnings,
         "capture_function_count": len(scripts),
         "interpretation": (
-            "The original generic stock bot gate excludes Bio modes. "
-            "Observed TGTeamBot and PRI creation does not prove Pawn "
-            "creation. The inherited RestartPlayer path contains "
-            "loading/spectator checks. Do not infer which condition fired "
-            "without runtime state or detailed Bio script decompilation."
+            "Original generic bot eligibility excludes Bio Mutation. "
+            "Bio's own player-start and pawn-spawn scripts perform class "
+            "casts to TGBioPlayerController, whereas AddBots produced a "
+            "TGTeamBot. The latter has a valid 14-entry equipment array "
+            "and bBot flag, so neither an empty loadout nor spectator "
+            "flag explains the observed pawnless state. Static evidence "
+            "does not establish which original branch returned early."
         ),
         "native_actuator_ready": False,
     }
