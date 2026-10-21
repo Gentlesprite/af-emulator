@@ -39,6 +39,9 @@ try:
     from .afdev_bio_native_census import scan_native_bot_controllers
     from .afdev_bio_restart import inspect_bio_restartplayer
     from .afdev_bio_persistent_capture import persist_bio_evidence
+    from .afdev_bio_pawn_activation import (
+        preflight_base_spawn, preflight_bot_possess,
+    )
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -47,6 +50,9 @@ except ImportError:
     from afdev_bio_native_census import scan_native_bot_controllers
     from afdev_bio_restart import inspect_bio_restartplayer
     from afdev_bio_persistent_capture import persist_bio_evidence
+    from afdev_bio_pawn_activation import (
+        preflight_base_spawn, preflight_bot_possess,
+    )
 
 
 def _configure_utf8_stdio():
@@ -5963,10 +5969,23 @@ def verify_direct_startup_world(hproc, hthread, gworld, authority,
 
 def _invoke_checked_bio_gameinfo_function(hproc, hthread, game_info,
                                           signature, parameter_value,
-                                          function_label):
+                                          function_label, *,
+                                          payload=None, return_offset=None):
     """One exact-build verified ProcessEvent call; caller preflights ABI/actor."""
-    if not 0 < int(parameter_value) < 0x7FFF0000:
-        raise ValueError("invalid Bio native function parameter")
+    if payload is None:
+        if not 0 < int(parameter_value) < 0x7FFF0000:
+            raise ValueError("invalid Bio native function parameter")
+        payload = struct.pack("<I", parameter_value)
+    if not isinstance(payload, bytes) or not 0 < len(payload) <= 0x100:
+        raise ValueError("invalid native UFunction parameter buffer")
+    if len(payload) != int(signature["parms_size"]):
+        raise ValueError("original UFunction parameter size mismatch")
+    if return_offset is not None and (
+        not isinstance(return_offset, int) or
+        return_offset < 0 or return_offset + 4 > len(payload) or
+        return_offset % 4
+    ):
+        raise ValueError("invalid UFunction return offset")
     if not 0x10000 <= int(signature["function"]) < 0x7FFF0000:
         raise ValueError("invalid verified UFunction pointer")
     print(
@@ -5983,7 +6002,7 @@ def _invoke_checked_bio_gameinfo_function(hproc, hthread, game_info,
     param_ptr = remote + 0x100
     done_ptr = remote + 0x200
     code_ptr = remote + 0x500
-    write_remote(hproc, param_ptr, struct.pack("<I", parameter_value))
+    write_remote(hproc, param_ptr, payload)
     write_remote(hproc, done_ptr, struct.pack("<I", 0))
     suspended = False
     prev = kernel32.SuspendThread(hthread)
@@ -6024,8 +6043,8 @@ def _invoke_checked_bio_gameinfo_function(hproc, hthread, game_info,
                 # The game thread returns to its previous instruction after
                 # setting done=1. Keep this allocation alive, like the
                 # already-validated engine Exec trampoline.
-                return {
-                    "dispatch": "GameInfo.UObject.ProcessEvent",
+                output = {
+                    "dispatch": "UObject.ProcessEvent",
                     "function_name": function_label,
                     "original_addbots_function": function_label == "AddBots",
                     "function_flags": int(signature["function_flags"]),
@@ -6033,6 +6052,11 @@ def _invoke_checked_bio_gameinfo_function(hproc, hthread, game_info,
                     "trampoline_completed": True,
                     "confirmed_spawned_bots": 0,
                 }
+                if return_offset is not None:
+                    output["return_value"] = int(read_u32(
+                        hproc, param_ptr + return_offset
+                    ))
+                return output
             time.sleep(0.02)
         raise RuntimeError(
             f"Native GameInfo.{function_label} ProcessEvent did not return within 15 seconds"
