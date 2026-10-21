@@ -7498,7 +7498,16 @@ def main():
                                     )
                                 ):
                                     bot_probe["bio_pc_team_setup"] = {
-                                        "status": "blocked_no_verified_original_bio_pc",
+                                        "status": (
+                                            "blocked_authenticated_human_not_ready"
+                                            if (
+                                                bot_probe.get("status") == "original_bio_controller_created_with_pri_sessionless"
+                                                and bio_early_login_enabled
+                                            ) else "blocked_no_verified_original_bio_pc"
+                                        ),
+                                        "prior_spawn_sync_status": (
+                                            bot_probe.get("bio_pc_spawn_sync", {}).get("status")
+                                        ),
                                         "attempted_team_calls": 0,
                                     }
                                 else:
