@@ -82,7 +82,7 @@ def _original_actor_transform(hproc, actor, *, read_u32, read_remote):
 
 def run_one_bio_controller_creation(*, mode_id, game_info, hproc,
                                     read_u32, read_remote, census, invoke,
-                                    publish=None):
+                                    publish=None, early_login_setup=False):
     """Create at most one uninitialized original Bio PlayerController.
 
     Caller must leave the original AddBots/SpawnPawn/Inventory/Restart flags
@@ -123,9 +123,13 @@ def run_one_bio_controller_creation(*, mode_id, game_info, hproc,
         if (
             len(players) != 1
             or players[0].get("class") != "TGBioPlayerController"
-            or not players[0].get("pawn")
+            or (not early_login_setup and not players[0].get("pawn"))
             or not players[0].get("has_player_replication_info")
             or not players[0].get("has_session_player_object")
+            or (early_login_setup and (
+                (players[0].get("pri_match_state") or {}).get("team_index") != 0
+                or players[0].get("lifecycle", {}).get("bDeleteMe") is not False
+            ))
         ):
             return checkpoint("blocked_missing_authentic_bio_human_controller")
         config = inspect_bio_controller_path(
@@ -198,6 +202,10 @@ def run_one_bio_controller_creation(*, mode_id, game_info, hproc,
         # This is a genuine Bio PlayerController actor, NOT an initialized
         # player, a playable bot or a legitimate authenticated connection.
         return checkpoint("original_bio_controller_created_with_pri_sessionless",
+                          login_ahead_preparation=bool(
+                              early_login_setup and not players[0].get("pawn")
+                          ),
+                          authenticated_human_controller=players[0].get("controller"),
                           native_bio_controller_created=True,
                           auto_initialized_native_pri=True,
                           no_net_player_session=True,
