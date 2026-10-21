@@ -314,6 +314,8 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                             except (OSError, RuntimeError, ValueError, struct.error):
                                 state["team_status"] = "team_index_unreadable"
                         state["team_class"] = class_name(team_cls)
+                        if state.get("team_status") == "reflected_team_index":
+                            state["team_pointer"] = f"0x{raw_team:08X}"
                     else:
                         state["team_status"] = "unexpected_team_class"
                 else:
