@@ -90,6 +90,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
         name_cache = {}
         class_cache = {}
         bot_pawn_fields = {}
+        derived_cache = {}
 
         def class_name(clsptr):
             index = safe_u(clsptr + UOBJECT_NAME) if _valid_ptr(clsptr) else None
@@ -128,6 +129,22 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 current = safe_u(current + USTRUCT_SUPER)
             class_cache[clsptr] = answer
             return answer
+
+        def derives_from(clsptr, base_name):
+            key = (clsptr, base_name)
+            if key in derived_cache:
+                return derived_cache[key]
+            cur, seen_classes, matched = clsptr, set(), False
+            for _ in range(MAX_CLASS_CHAIN):
+                if not _valid_ptr(cur) or cur in seen_classes:
+                    break
+                seen_classes.add(cur)
+                if class_name(cur) == base_name:
+                    matched = True
+                    break
+                cur = safe_u(cur + USTRUCT_SUPER)
+            derived_cache[key] = matched
+            return matched
 
         property_offsets = {}
 
@@ -175,6 +192,48 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
             if default_pawn_offset is not None else None
         )
 
+        # A failed RestartPlayer may mean no PlayerStart exists, the Pawn
+        # spawn itself failed, or the Pawn exists but was never possessed.
+        # Classify the same authoritative actor array without writing or
+        # calling any UE3 function. Do not infer a spawn-failure *cause*
+        # from these counts alone.
+        result["spawn_environment"] = {
+            "player_start_count": 0,
+            "pawn_actor_count": 0,
+            "unpossessed_pawn_count": 0,
+            "player_start_examples": [],
+            "pawn_examples": [],
+        }
+        for actor in actors:
+            if not _valid_ptr(actor):
+                continue
+            cls = safe_u(actor + UOBJECT_CLASS)
+            if not _valid_ptr(cls):
+                continue
+            environment = result["spawn_environment"]
+            if derives_from(cls, "PlayerStart"):
+                environment["player_start_count"] += 1
+                if len(environment["player_start_examples"]) < 8:
+                    environment["player_start_examples"].append({
+                        "actor": f"0x{actor:08X}",
+                        "class": class_name(cls),
+                    })
+            if derives_from(cls, "Pawn"):
+                environment["pawn_actor_count"] += 1
+                owner_off = property_offset(cls, "Controller", "ObjectProperty")
+                owner = safe_u(actor + owner_off) if owner_off is not None else None
+                if owner_off is not None and owner == 0:
+                    environment["unpossessed_pawn_count"] += 1
+                if len(environment["pawn_examples"]) < 12:
+                    environment["pawn_examples"].append({
+                        "pawn": f"0x{actor:08X}",
+                        "class": class_name(cls),
+                        "controller_property_offset": owner_off,
+                        "controller_raw_pointer": (
+                            f"0x{owner:08X}" if owner is not None else None
+                        ),
+                    })
+
         for actor in actors:
             if not _valid_ptr(actor):
                 continue
@@ -202,6 +261,30 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
             pri_off = property_offset(cls, "PlayerReplicationInfo", "ObjectProperty")
             pri_raw = safe_u(actor + pri_off) if pri_off is not None else None
             pri_cls = safe_u(pri_raw + UOBJECT_CLASS) if _valid_ptr(pri_raw) else None
+            pawn_class_off = property_offset(cls, "PawnClass", "ClassProperty")
+            pawn_class = (
+                safe_u(actor + pawn_class_off)
+                if pawn_class_off is not None else None
+            )
+            # Expose only raw PRI boolean storage and the reflected bitmask.
+            # A nonzero raw DWORD alone is NOT a true Boolean in UE3 since
+            # several BoolProperty fields can share the same storage word.
+            pri_flags = {}
+            if _valid_ptr(pri_raw) and _valid_ptr(pri_cls):
+                for flag in (
+                    "bBot", "bWaitingPlayer", "bOutOfLives",
+                    "bOnlySpectator", "bIsSpectator", "bDead",
+                ):
+                    field_off = property_offset(pri_cls, flag, "BoolProperty")
+                    if field_off is None:
+                        continue
+                    raw_word = safe_u(pri_raw + field_off)
+                    pri_flags[flag] = {
+                        "offset": field_off,
+                        "raw_word": (
+                            f"0x{raw_word:08X}" if raw_word is not None else None
+                        ),
+                    }
             if len(result["bot_controllers"]) < MAX_BOTS_REPORTED:
                 result["bot_controllers"].append({
                     "controller": f"0x{actor:08X}",
@@ -225,6 +308,11 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                         f"0x{pri_raw:08X}" if _valid_ptr(pri_cls) else None
                     ),
                     "pri_class": class_name(pri_cls) if _valid_ptr(pri_cls) else None,
+                    "pri_raw_boolean_fields": pri_flags,
+                    "controller_pawn_class_property_offset": pawn_class_off,
+                    "controller_pawn_class": (
+                        class_name(pawn_class) if _valid_ptr(pawn_class) else None
+                    ),
                 })
             else:
                 result["truncated"] = True
