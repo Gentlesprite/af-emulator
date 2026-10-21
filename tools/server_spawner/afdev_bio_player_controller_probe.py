@@ -182,9 +182,13 @@ def run_one_bio_controller_creation(*, mode_id, game_info, hproc,
             "num_players": read_u32(hproc, game_info + 0x240),
             "num_bots": read_u32(hproc, game_info + 0x244),
         }
+        # Original GameInfo.SpawnPlayerController itself initializes a
+        # TGBioPlayerReplicationInfo. This was observed live with PID13056
+        # and is not an unexpected side effect. The missing UPlayer session
+        # and missing Pawn remain the actual activation blockers.
         if (counts != {"num_players": 1, "num_bots": 0}
             or controller.get("pawn")
-            or controller.get("has_player_replication_info")
+            or not controller.get("has_player_replication_info")
             or controller.get("has_session_player_object")):
             return checkpoint("unexpected_native_controller_side_effect",
                               returned_controller=f"0x{returned:08X}",
@@ -193,8 +197,10 @@ def run_one_bio_controller_creation(*, mode_id, game_info, hproc,
 
         # This is a genuine Bio PlayerController actor, NOT an initialized
         # player, a playable bot or a legitimate authenticated connection.
-        return checkpoint("original_bio_controller_created_sessionless",
+        return checkpoint("original_bio_controller_created_with_pri_sessionless",
                           native_bio_controller_created=True,
+                          auto_initialized_native_pri=True,
+                          no_net_player_session=True,
                           returned_controller=f"0x{returned:08X}",
                           controller_state=controller,
                           game_counts=counts,
