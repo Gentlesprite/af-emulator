@@ -163,3 +163,26 @@ py -3.12 .\\tools\\server_spawner\\afdev_bio_live_census.py --latest --include-s
 Send `BIO_LIVE_DIAGNOSTIC.json`. It contains the *loaded* Bio-specific function bodies for diagnosis and the latest Pawn/PRI/spawn-point census. It may be larger than the earlier diagnostics because it includes bytecode hex, but remains bounded. No new match test is needed if the game is still running; otherwise the next game session must stay alive while the read-only command executes.
 
 **Current status:** Native bot controller creation and PRI replication verified; Bio Pawn creation still fails; the Python Advanced AI is standalone and must not be wired into gameplay until the UE3 Pawn/possession barrier is solved.
+
+## Fourth checkpoint: diagnostic files disappearing on room teardown (2026-10-21)
+
+The latest user-run command was:
+
+```powershell
+py -3.12 .\\tools\\server_spawner\\afdev_bio_live_census.py --latest --include-scripts --output .\\BIO_LIVE_DIAGNOSTIC.json
+```
+
+It returned `[AFDEV-BIO-LIVE] UNAVAILABLE: no DS SESSION_READY.json found`.
+
+**Verified cause in server source:** `server/assaultfire_ds_spawner.py` deletes a released room's temporary IPC directory in `_stop_allocation()` with `shutil.rmtree(p["dir"])`, and deletes a temporary DS runtime root at shutdown. Thus a late `--latest` invocation has no `SESSION_READY.json` to discover. This is not evidence that UE3 bot spawning has regressed, but does mean a diagnostic cannot recover an exited process's state.
+
+**Fix implemented** on `feature/intelligent-match-bots`:
+
+- New `tools/server_spawner/afdev_bio_persistent_capture.py` reads the authoritative live GameInfo UnrealScript body inventory and bounded UE3 actor/Pawn census **once inside the already-running AFDEV loader**, after the existing one-bot probe. It also embeds the full `bot_probe` result. This is read-only; it performs no extra native function calls, patching, movement, or process suspensions.
+- Evidence is written atomically to `<repo>/runtime/bio-bot-captures/BIO_NATIVE_<instance>_PID<pid>_<timestamp>.json`. The repository's `.gitignore` ignores `runtime/`. DS spawner temp-room cleanup does not remove this file.
+- `server/assaultfire_ds_spawner.py` now reports `persistent_capture=<exact path>` in its regular `BIO-BOT` console status. The AFDEV loader also prints `[AFDEV-BIO-BOT] PERSISTENT SCRIPT/PAWN CAPTURE: <path>`.
+- Independent offline validation: parsed the changed Python files, checked non-Bio mode fail-closed, and used the saved Windows UE3 full dump as the actual read-only memory fixture. The new helper created its atomic JSON file, embedded 19 original UnrealScript methods with bytecode, retained bot probe metadata and a successful UE3 actor census; it left no `.tmp` files.
+
+**Next single isolated test:** pull the latest branch, set `AF_BIO_BOT_COUNT=1`, remove the ineffective `AF_BIO_BOT_RESTART` variable (if present), and start the user's usual `py -3.12 .\\server\\assaultfire_server_v143b.py --server-only`. Enter Mutation/Horror City as usual. No second diagnostic command is necessary. After native bot probe finishes, check `runtime/bio-bot-captures` and upload the newest `BIO_NATIVE_*.json` file. It remains present even if the room closes. If the process crashes before capture, use its loader log.
+
+**Blocking development work:** Recover and analyze the **live Bio `RestartPlayer`** and pawn spawning bytecode from that saved file to establish the actual early-return branch; only then decide whether a verified native bot spawn fix is safe. The Advanced AI sidecar remains disconnected from live actor control.
