@@ -128,6 +128,24 @@ class BioLifecycleRecorder:
             "all_pawn_count": env.get("pawn_actor_count"),
             "unpossessed_pawn_count": env.get("unpossessed_pawn_count"),
             "bot_controllers": bots,
+            "bio_player_controllers": [
+                {
+                    "controller": row.get("controller"),
+                    "class": row.get("class"),
+                    "pawn": row.get("pawn"),
+                    "has_player_replication_info": row.get(
+                        "has_player_replication_info"
+                    ),
+                    "has_session_player_object": row.get(
+                        "has_session_player_object"
+                    ),
+                    "team_index": (row.get("pri_match_state") or {}).get(
+                        "team_index"
+                    ),
+                    "lifecycle": row.get("lifecycle"),
+                }
+                for row in native.get("bio_player_controllers", [])[:16]
+            ],
         }
 
     def _events(self, previous, current):
@@ -179,6 +197,33 @@ class BioLifecycleRecorder:
                 ):
                     if prior.get(field) != latest.get(field):
                         event_types.append((event, ptr))
+        # Also watch the distinct Bio PlayerController family. A controller
+        # spawned with GameInfo.SpawnPlayerController is *not* automatically
+        # a legitimate connected or initialized player.
+        old_pc = {
+            row["controller"]: row
+            for row in previous.get("bio_player_controllers", [])
+            if row.get("controller")
+        }
+        new_pc = {
+            row["controller"]: row
+            for row in current.get("bio_player_controllers", [])
+            if row.get("controller")
+        }
+        for controller in sorted(old_pc.keys() - new_pc.keys()):
+            event_types.append(("bio_player_controller_disappeared", controller))
+        for controller in sorted(new_pc.keys() - old_pc.keys()):
+            event_types.append(("bio_player_controller_appeared", controller))
+        for controller in sorted(old_pc.keys() & new_pc.keys()):
+            for field, label in (
+                ("pawn", "bio_controller_pawn_changed"),
+                ("has_session_player_object", "bio_controller_session_changed"),
+                ("has_player_replication_info", "bio_controller_pri_changed"),
+                ("team_index", "bio_controller_team_changed"),
+                ("lifecycle", "bio_controller_lifecycle_changed"),
+            ):
+                if old_pc[controller].get(field) != new_pc[controller].get(field):
+                    event_types.append((label, controller))
         if previous.get("native_num_bots") != current.get("native_num_bots"):
             event_types.append(("num_bots_changed", None))
         return [
