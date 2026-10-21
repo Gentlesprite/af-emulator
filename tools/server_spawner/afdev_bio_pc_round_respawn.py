@@ -35,6 +35,7 @@ class BioRoundRespawnProbe:
         self.read_u32, self.read_remote = read_u32, read_remote
         self.census, self.invoke, self.publish = census, invoke, publish
         self.saw_zombie = False
+        self.reset_candidate = None
         self.attempted = False
         self.done = False
         self.state = {
@@ -111,12 +112,20 @@ class BioRoundRespawnProbe:
                     )
                 return self.state
             if ptr is not None:
+                self.reset_candidate = None
                 return self.state
             if team != 0:
                 # Wait only for the original GameInfo reset to restore
                 # the original TeamInfo, never assign an invented team.
+                self.reset_candidate = None
                 return self.state
-            # Unique reset observed; do not invoke again on later polls.
+            # Wait for two consecutive *fresh* read-only snapshots to
+            # avoid racing the engine in the middle of ResetRoundLevel.
+            candidate = (human["controller"], human["pawn"])
+            if self.reset_candidate != candidate:
+                self.reset_candidate = candidate
+                return self._checkpoint("original_round_reset_stabilizing")
+            # Unique stable reset observed; do not invoke on later polls.
             self.attempted = True
             self.done = True
             return self._respawn(before, human["controller"], human["pawn"])
