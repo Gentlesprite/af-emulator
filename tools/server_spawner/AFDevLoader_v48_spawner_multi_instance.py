@@ -7559,6 +7559,24 @@ def main():
                                             **bot_probe, "bio_pc_pawn_activation": stage,
                                         }),
                                     )
+                                if bio_early_login_enabled and human_ready_for_spawn:
+                                    sync = bot_probe.get("bio_pc_spawn_sync", {})
+                                    original_ms = sync.get("human_pawn_observed_epoch_ms")
+                                    if original_ms is not None:
+                                        checked_ms = int(time.time() * 1000)
+                                        sync.update({
+                                            "bot_pawn_verified_epoch_ms": checked_ms,
+                                            "verification_lag_from_human_observed_ms": checked_ms - original_ms,
+                                            "bot_pawn_status": bot_probe.get("bio_pc_pawn_activation", {}).get("status"),
+                                            "native_bot_pawn_verified": bot_probe.get("bio_pc_pawn_activation", {}).get("native_pawn_possessed") is True,
+                                        })
+                                        bot_probe["bio_pc_spawn_sync"] = sync
+                                        print(
+                                            "[AFDEV-BIO-SYNC] First Pawn verification lag "
+                                            f"{sync['verification_lag_from_human_observed_ms']} ms "
+                                            "(includes remote memory verification)",
+                                            flush=True,
+                                        )
                                 if bio_pc_weapon_enabled:
                                     stage = bot_probe.get("bio_pc_pawn_activation") or {}
                                     if stage.get("native_pawn_possessed") is True:
@@ -7591,6 +7609,16 @@ def main():
                                         + str(bot_probe["bio_pc_weapon_bootstrap"].get("status")),
                                         flush=True,
                                     )
+                                    if bio_early_login_enabled:
+                                        sync = bot_probe.get("bio_pc_spawn_sync") or {}
+                                        original_ms = sync.get("human_pawn_observed_epoch_ms")
+                                        if original_ms is not None:
+                                            checked_ms = int(time.time() * 1000)
+                                            sync["bot_weapon_verified_epoch_ms"] = checked_ms
+                                            sync["weapon_verification_lag_from_human_observed_ms"] = checked_ms - original_ms
+                                            sync["native_bot_weapon_verified"] = bot_probe["bio_pc_weapon_bootstrap"].get("native_weapon_observed") is True
+                                            bot_probe["bio_pc_spawn_sync"] = sync
+                                            publish_bio_probe(bot_probe)
                                 publish_bio_probe(bot_probe)
                                 print(
                                     "[AFDEV-BIO-BOT] Native Bio controller/Pawn stage: "
