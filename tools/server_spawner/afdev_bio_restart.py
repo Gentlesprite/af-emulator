@@ -94,7 +94,32 @@ def inspect_bio_restartplayer(hproc, game_info, bot_controller, *,
         prop = struct.unpack_from("<I", data, UFIELD_NEXT_OFF)[0]
     if parameters != 1 or (_ptr(prop) and prop not in visited):
         raise BioBotPreflightError("unexpected RestartPlayer UProperty chain")
+
+    # Identify the *declaring* class of the live RestartPlayer override.
+    # A Bio override that deliberately refuses bots must not be confused
+    # with the generic TGTeamGame.RestartPlayer function in the saved dump.
+    declared_in = None
+    outer = read_u32(hproc, function + 0x28)
+    if _ptr(outer):
+        try:
+            from .afdev_bio_native_census import GNAMES_PTR_VA, GNAMES_COUNT_VA
+        except ImportError:
+            from afdev_bio_native_census import GNAMES_PTR_VA, GNAMES_COUNT_VA
+        try:
+            table = read_u32(hproc, GNAMES_PTR_VA)
+            count = read_u32(hproc, GNAMES_COUNT_VA)
+            name_index = read_u32(hproc, outer + UOBJECT_FNAME_OFF)
+            if _ptr(table) and 0 < count < 1000000 and 0 <= name_index < count:
+                name_ptr = read_u32(hproc, table + name_index * 4)
+                if _ptr(name_ptr):
+                    raw_name = read_remote(hproc, name_ptr + 16, 80)
+                    candidate = raw_name.split(b"\\x00", 1)[0]
+                    if 0 < len(candidate) <= 64:
+                        declared_in = candidate.decode("ascii", "strict")
+        except (OSError, ValueError, RuntimeError, UnicodeDecodeError):
+            pass
     return {
+        "declaring_class": declared_in,
         "function": function,
         "function_flags": flags,
         "parms_size": parms_size,
