@@ -21,12 +21,17 @@ UFUNCTION_SCRIPT_PTR = 0x54
 UFUNCTION_SCRIPT_LENGTH = 0x58
 UFUNCTION_FLAGS = 0xAC
 UFUNCTION_PARMS_SIZE = 0xBE
-MAX_FUNCTIONS = 24
+MAX_FUNCTIONS = 48
 MAX_SCRIPT = 8192
 TARGET_NAMES = frozenset((
     "RestartPlayer", "SpawnDefaultPawnFor", "ChoosePlayerStart",
     "FindPlayerStart", "CanAddBotInThisGameMode", "AddBot", "AddBots",
     "SpawnBot", "SpawnPlayer", "CanRestartPlayer", "CanSpectate",
+    # The original AFDEV plaintext directly identifies these Bio-specific
+    # failures after a synthetic TGTeamBot is killed at infection start.
+    "Killed", "DirectEndRound", "GenericEndRound", "TurnToZombie",
+    "AddInventoryFor", "AddFunctionalItemFor", "SetPlayerDefaults",
+    "ChangeTeam", "PickTeam", "SetTeam", "Logout",
 ))
 
 
