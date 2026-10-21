@@ -394,8 +394,13 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 data, num, capacity = struct.unpack(
                     "<III", read_remote(hproc, game_info + array_field[0], 12)
                 )
-                if num > capacity or capacity > 64:
+                defaults["property_offset"] = array_field[0]
+                defaults["raw_count"] = num
+                defaults["raw_capacity"] = capacity
+                if num > capacity:
                     defaults["status"] = "invalid_original_inventory_array"
+                elif capacity > 64:
+                    defaults["status"] = "unsupported_large_default_inventory_array"
                 elif num and not _valid_ptr(data):
                     defaults["status"] = "unreadable_original_inventory_array"
                 else:
