@@ -380,6 +380,42 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
             class_name(safe_u(game_info + default_pawn_offset))
             if default_pawn_offset is not None else None
         )
+        # TGGame.AddDefaultInventoryEx iterates the original GameInfo
+        # DefaultInventory class array. Capture only validated class names
+        # and the bounded count, not user-owned loadouts or item identifiers.
+        defaults = {"status": "not_reflected", "count": None, "classes": []}
+        array_field = reflected_field(
+            game_class, "DefaultInventory", "ArrayProperty", 12
+        )
+        if array_field is not None:
+            try:
+                data, num, capacity = struct.unpack(
+                    "<III", read_remote(hproc, game_info + array_field[0], 12)
+                )
+                if num > capacity or capacity > 64:
+                    defaults["status"] = "invalid_original_inventory_array"
+                elif num and not _valid_ptr(data):
+                    defaults["status"] = "unreadable_original_inventory_array"
+                else:
+                    ptrs = (
+                        struct.unpack("<" + "I" * num,
+                                      read_remote(hproc, data, num * 4))
+                        if num else ()
+                    )
+                    classes = []
+                    for ref in ptrs:
+                        if not _valid_ptr(ref) or not derives_from(ref, "Inventory"):
+                            classes = []
+                            defaults["status"] = "invalid_original_inventory_class"
+                            break
+                        classes.append(class_name(ref))
+                    else:
+                        defaults["status"] = "verified_original_class_list"
+                    defaults["count"] = num
+                    defaults["classes"] = classes
+            except (OSError, ValueError, RuntimeError, struct.error):
+                defaults["status"] = "original_inventory_array_unreadable"
+        result["gameinfo_default_inventory"] = defaults
 
         # A failed RestartPlayer may mean no PlayerStart exists, the Pawn
         # spawn itself failed, or the Pawn exists but was never possessed.
