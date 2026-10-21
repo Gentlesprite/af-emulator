@@ -7432,6 +7432,38 @@ def main():
                                             **bot_probe, "bio_pc_pawn_activation": stage,
                                         }),
                                     )
+                                if bio_pc_weapon_enabled:
+                                    stage = bot_probe.get("bio_pc_pawn_activation") or {}
+                                    if stage.get("native_pawn_possessed") is True:
+                                        bot_probe["bio_pc_weapon_bootstrap"] = run_one_bio_pc_weapon_bootstrap(
+                                            bot_controller=int(bot_probe["returned_controller"], 16),
+                                            game_info=gi, hproc=pi.hProcess,
+                                            read_u32=read_u32, read_remote=read_remote,
+                                            census=lambda: scan_native_bot_controllers(
+                                                pi.hProcess, final_gworld, gi,
+                                                read_u32=read_u32, read_remote=read_remote,
+                                            ),
+                                            invoke=lambda actor, sig, buf, label, return_offset=None: (
+                                                _invoke_checked_bio_gameinfo_function(
+                                                    pi.hProcess, pi.hThread, actor,
+                                                    sig, 0, label, payload=buf,
+                                                    return_offset=return_offset,
+                                                )
+                                            ),
+                                            publish=lambda status: publish_bio_probe({
+                                                **bot_probe, "bio_pc_weapon_bootstrap": status,
+                                            }),
+                                        )
+                                    else:
+                                        bot_probe["bio_pc_weapon_bootstrap"] = {
+                                            "status": "blocked_original_bio_pawn_unverified",
+                                            "attempted_create_calls": 0,
+                                        }
+                                    print(
+                                        "[AFDEV-BIO-BOT] Bot-owned weapon bootstrap: "
+                                        + str(bot_probe["bio_pc_weapon_bootstrap"].get("status")),
+                                        flush=True,
+                                    )
                                 publish_bio_probe(bot_probe)
                                 print(
                                     "[AFDEV-BIO-BOT] Native Bio controller/Pawn stage: "
