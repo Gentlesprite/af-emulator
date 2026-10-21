@@ -52,6 +52,7 @@ try:
     from .afdev_bio_pc_team_setup import run_one_bio_pc_team_setup
     from .afdev_bio_pc_weapon_bootstrap import run_one_bio_pc_weapon_bootstrap
     from .afdev_bio_pc_zombie_revive import BioZombieReviveProbe
+    from .afdev_bio_pc_native_restart_probe import attempt_original_base_zombie_restart
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -72,6 +73,7 @@ except ImportError:
     from afdev_bio_pc_team_setup import run_one_bio_pc_team_setup
     from afdev_bio_pc_weapon_bootstrap import run_one_bio_pc_weapon_bootstrap
     from afdev_bio_pc_zombie_revive import BioZombieReviveProbe
+    from afdev_bio_pc_native_restart_probe import attempt_original_base_zombie_restart
 
 
 def _configure_utf8_stdio():
@@ -6432,9 +6434,18 @@ def main():
     bio_zombie_revive_enabled = (
         os.environ.get("AF_BIO_PC_ZOMBIE_REVIVE_PROBE", "0").strip() == "1"
     )
+    bio_original_base_restart_enabled = (
+        os.environ.get("AF_BIO_PC_ORIGINAL_BASE_RESTART_PROBE", "0").strip() == "1"
+    )
     bio_round_respawn_enabled = (
         os.environ.get("AF_BIO_PC_ROUND_RESPAWN_PROBE", "0").strip() == "1"
     )
+    if bio_original_base_restart_enabled and not bio_zombie_revive_enabled:
+        raise SystemExit(
+            "AF_BIO_PC_ORIGINAL_BASE_RESTART_PROBE requires "
+            "AF_BIO_PC_ZOMBIE_REVIVE_PROBE=1 for authoritative "
+            "natural mutant-death observation"
+        )
     if bio_zombie_revive_enabled and not (
         bio_controller_probe_enabled and bio_controller_pawn_enabled
     ):
@@ -8073,6 +8084,10 @@ def main():
                                 publish=lambda event: (
                                     bot_probe.__setitem__("bio_pc_zombie_revive", event),
                                     publish_bio_probe(bot_probe),
+                                ),
+                                restart_strategy=(
+                                    attempt_original_base_zombie_restart
+                                    if bio_original_base_restart_enabled else None
                                 ),
                             )
                             bot_probe["bio_pc_zombie_revive"] = dict(zombie_revive_probe.report)
