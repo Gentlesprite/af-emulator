@@ -662,3 +662,30 @@ py -3.12 .\server\assaultfire_server_v143b.py --server-only
 ```
 
 Enter one Mutation/Horror City match, note whether first-round bot has a weapon and whether round-two bot immediately returns armed. If the game crashes, hangs or unexpectedly affects the human session, stop; do not repeat automatically. Upload the NEW `BIO_PROGRESS_*.json`, `BIO_LIFECYCLE_*.json` and AFDEV plaintext from this same PID. If the progress file says `blocked_*` or `original_create_returned_no_bot_inventory`, diagnose the returned native state rather than bypass guards or impersonate a human session.
+
+## Twenty-first milestone — PID 12256 original Overload/Terminator death is blocked on sessionless restart (2026-10-21)
+
+**Authoritative newest run only:** PID **12256** with `BIO_NATIVE_room-1-slot-0_PID12256_20261021-170609-944306.json`, `BIO_PROGRESS_room-1-slot-0_PID12256.json`, `BIO_LIFECYCLE_room-1-slot-0_PID12256_20261021-170610-906799.json`, `LaunchPlaintext(20261021-170642).log`, and screenshot showing the dead `Overload` player in scoreboard. Older PID 3200 and 12848 timelines are not part of the newest runtime diagnosis.
+
+### Verified, now working
+
+`BIO_PROGRESS` reports native `TGTeamGame.SetTeam` successful (`original_bio_team_assigned_sessionless`); original Pawn equipped `TGWeap_QBS09_Content` by independently created inventory actor (`original_bio_weapon_equipped_unverified_client`). It also records the one-shot original human round-reset return `native_round_bio_pawn_possessed_sessionless` and successful subsequent bot-owned `TGWeap_QBS09_Content` equip in **round two**. Original human's UPlayer/PRI and loadout remain unchanged. The sessionless bot still has `PRI.equipment_count=0` and original `bWaitingLoadingProcessComplete=true`; having its own native weapon is NOT proof of network playability or tactical firing.
+
+### NEW failure: mutant death, not round-two human respawn
+
+At 21:07:20.771 the game itself spawns `TGBioTerminator_Content_1`, correctly assigns original `TGBioWeap_TerminatorClaw_Content`, and possesses it with `TGBioPlayerController_1`. At **21:07:24.128** the real player kills this Terminator with `TGDmgType_QBS09HeadShot`. Original `TGBioMatch.Killed` emits `No DirectEndRound`, `bPermanentDeath=False` and `Player dead, and is zombie camp,not killed by melee weapon, respawn`. The original zombie death effect time is **4.5 seconds**. At **21:07:28.582**, the normal restart is rejected with `Server want to RestartPlayer, but Client is not loading complete`, then the original Terminator Pawn is destroyed. Latest lifecycle confirms the same sessionless Bio controller **0x2503F000** persists with **Pawn=NULL** and **Team=1** after ~90.4 seconds; no zombie replacement appears. This is exactly the visible scoreboard state: dead `Overload`. The game wants to revive him in the same ongoing round, but this separate controller never received a true client loading handshake.
+
+### New experimental one-shot zombie revival (OFF by default)
+
+New `tools/server_spawner/afdev_bio_pc_zombie_revive.py`; loader adds `AF_BIO_PC_ZOMBIE_REVIVE_PROBE=1`. It requires a previously verified sessionless original Bio controller/human Pawn, then observes that SAME controller owning a genuine `TGBioTerminator_Content` with original mutant Team 1. It waits until the natural death-effect teardown leaves Pawn=NULL but original Team remains **1** and the only genuine human remains on Team 0, with unchanged UPlayer and Pawn. It requires **two consecutive stable observations**, `NumPlayers=1` and `NumBots=0`, then validates an original `TGBioZombieStart` actor and exact `TGBioMatch.SpawnDefaultPawnFor` UFunction ABI: **12-byte parameters, 2014 bytes of original script, flags 0x00820002**. Unlike `GameInfo.SpawnDefaultPawnFor` (which is human-biased), the original Bio override references `ZombieClass`, `ZombieType`, and PRI.Team. The one-shot call is strictly at GameThread through the same verified original `UObject.ProcessEvent` trampoline; returned actor must inherit `TGBioZombiePawn`, and it may receive exactly one validated original `TGPlayerController.Possess` (8 bytes, 51 script bytes, flags 0x00020802) only if unclaimed. Original controller and both participants are revalidated before native dispatches. Unexpected returned human actors are **never possessed**. No fake UPlayer, login, Team, client-completion flag, PRI equipment, UIN, or direct field changes. Outcomes persist to `runtime/bio-bot-captures/BIO_PROGRESS_*_PID*.json` as `bio_pc_zombie_revive`.
+
+**Verification:** New zombie-revival module and updated loader passed Python 3.12 syntax checks on NiZhanTest; minimal offline state-machine mock verified that only a genuine observed Terminator → two stable Pawn-null mutant states can trigger ONE attempt. No new native AFDEV run proves the revival; it may fail closed or crash due to engine-specific UnrealScript behavior. Never interpret native Zombie Pawn existence alone as a working combat AI.
+
+### Next isolated test
+
+Reuse the preceding known environment settings from milestone 20, and add:
+```powershell
+$env:AF_BIO_PC_ZOMBIE_REVIVE_PROBE = "1"
+```
+
+Pull `feature/intelligent-match-bots` first. In Mutation, keep one genuine human client, let the sessionless bot become an Overload/Terminator, then kill it with a human firearm. Check whether a new original mutant Pawn appears after the game's 4.5-second death effect. Stop if AFDEV crashes or spawns unexpected actors; do not auto-retry. Capture new `BIO_PROGRESS_*.json`, matching new-PID `BIO_LIFECYCLE_*.json` and plaintext. If `original_zombie_spawn_returned_null`, `original_spawn_returned_non_zombie_actor`, or `blocked_*`, inspect original return/team/type before changing the call. Real bot targeting, shooting at mutants, navigation and tactical avoidance are still NOT implemented.
