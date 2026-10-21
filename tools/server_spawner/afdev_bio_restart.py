@@ -111,7 +111,8 @@ def inspect_bio_restartplayer(hproc, game_info, bot_controller, *,
             name_index = read_u32(hproc, outer + UOBJECT_FNAME_OFF)
             if _ptr(table) and 0 < count < 1000000 and 0 <= name_index < count:
                 name_ptr = read_u32(hproc, table + name_index * 4)
-                if _ptr(name_ptr):
+                # FNameEntry strings are packed and can be byte-aligned.
+                if 0x10000 <= int(name_ptr) < 0x7FFF0000:
                     raw_name = read_remote(hproc, name_ptr + 16, 80)
                     candidate = raw_name.split(b"\x00", 1)[0]
                     if 0 < len(candidate) <= 64:
