@@ -271,6 +271,68 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 "capacity": maximum,
             }
 
+        def read_pri_match_state(pri):
+            """Read the original PRI's team and bag identifiers, never UIN.
+
+            This determines whether Bio's invalid Teams[-1] is associated
+            with a missing/invalid TeamInfo or arises later in game rules.
+            All offsets are located through exact UE3 UProperty reflection.
+            """
+            if not _valid_ptr(pri):
+                return {"status": "unavailable"}
+            pri_cls = safe_u(pri + UOBJECT_CLASS)
+            if not _valid_ptr(pri_cls):
+                return {"status": "invalid_pri_class"}
+            state = {"status": "read_only_pri_match_state"}
+            team_field = reflected_field(
+                pri_cls, "Team", "ObjectProperty", 4
+            )
+            if team_field is None:
+                state["team_status"] = "property_not_reflected"
+            else:
+                raw_team = safe_u(pri + team_field[0])
+                if raw_team == 0:
+                    state.update({
+                        "team_status": "null", "team_class": None,
+                        "team_index": None,
+                    })
+                elif _valid_ptr(raw_team):
+                    team_cls = safe_u(raw_team + UOBJECT_CLASS)
+                    if _valid_ptr(team_cls) and derives_from(team_cls, "TeamInfo"):
+                        index_field = reflected_field(
+                            team_cls, "TeamIndex", "IntProperty", 4
+                        )
+                        if index_field is None:
+                            state["team_status"] = "team_index_not_reflected"
+                        else:
+                            try:
+                                raw = read_remote(
+                                    hproc, raw_team + index_field[0], 4
+                                )
+                                state["team_index"] = struct.unpack("<i", raw)[0]
+                                state["team_status"] = "reflected_team_index"
+                            except (OSError, RuntimeError, ValueError, struct.error):
+                                state["team_status"] = "team_index_unreadable"
+                        state["team_class"] = class_name(team_cls)
+                    else:
+                        state["team_status"] = "unexpected_team_class"
+                else:
+                    state["team_status"] = "invalid_team_pointer"
+            bag_field = reflected_field(
+                pri_cls, "iCurBagID", "IntProperty", 4
+            )
+            if bag_field is not None:
+                try:
+                    raw = read_remote(
+                        hproc, pri + bag_field[0], 4
+                    )
+                    state["bag_id"] = struct.unpack("<i", raw)[0]
+                except (OSError, RuntimeError, ValueError, struct.error):
+                    state["bag_id"] = None
+            else:
+                state["bag_id"] = None
+            return state
+
         def actor_lifecycle_fields(actor, cls):
             """Read validated original UE3 Actor death/destruction state."""
             if not _valid_ptr(actor) or not _valid_ptr(cls):
@@ -395,6 +457,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                             class_name(inventory_cls) if _valid_ptr(inventory_cls) else None
                         ),
                         "controller_pri_loadout": read_pri_equipment(human_pri),
+                        "controller_pri_match_state": read_pri_match_state(human_pri),
                         "controller_class_chain": class_ancestry(
                             safe_u(owner + UOBJECT_CLASS)
                         ) if _valid_ptr(owner) else [],
@@ -496,6 +559,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                     "pri_class": class_name(pri_cls) if _valid_ptr(pri_cls) else None,
                     "pri_raw_boolean_fields": pri_flags,
                     "pri_loadout": read_pri_equipment(pri_raw),
+                    "pri_match_state": read_pri_match_state(pri_raw),
                     "controller_pawn_class_property_offset": pawn_class_off,
                     "controller_pawn_class": (
                         class_name(pawn_class) if _valid_ptr(pawn_class) else None
