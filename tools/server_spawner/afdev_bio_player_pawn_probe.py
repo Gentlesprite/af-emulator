@@ -199,6 +199,39 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
             ],
         )
         checkpoint("bio_pc_possess_original_abi_passed", possess=possess)
+        # Original UFunction reflection can take time; recheck authoritative
+        # state immediately before the *second* native mutation. A new round,
+        # death or session teardown must not dispatch a stale Pawn pointer.
+        pre_possess = census()
+        target_now = [
+            row for row in pre_possess.get("bio_player_controllers", [])
+            if row.get("controller") == f"0x{ptr:08X}"
+        ]
+        human_now = [
+            row for row in pre_possess.get("bio_player_controllers", [])
+            if row.get("controller") == human_controller
+        ]
+        pawn_now = [
+            row for row in pre_possess.get("spawn_environment", {}).get("pawn_examples", [])
+            if row.get("pawn") == f"0x{pawn:08X}"
+        ]
+        if (
+            pre_possess.get("status") != "native_actor_census_completed"
+            or len(pre_possess.get("bio_player_controllers", [])) != 2
+            or len(target_now) != 1 or len(human_now) != 1 or len(pawn_now) != 1
+            or target_now[0].get("pawn") is not None
+            or target_now[0].get("has_session_player_object")
+            or not target_now[0].get("has_player_replication_info")
+            or human_now[0].get("pawn") != human_pawn
+            or not human_now[0].get("has_session_player_object")
+            or not human_now[0].get("has_player_replication_info")
+            or pawn_now[0].get("controller_raw_pointer") != "0x00000000"
+            or pre_possess.get("recognized_bot_controllers") != 0
+            or read_u32(hproc, game_info + 0x240) != 1
+            or read_u32(hproc, game_info + 0x244) != 0
+        ):
+            return checkpoint("blocked_authority_changed_before_possess",
+                              before_possess=pre_possess)
         checkpoint("dispatching_one_original_bio_pc_possess",
                    attempted_possess_calls=1)
         response = invoke(
