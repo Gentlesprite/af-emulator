@@ -37,12 +37,14 @@ try:
         inspect_bio_addbots, build_addbots_trampoline,
     )
     from .afdev_bio_native_census import scan_native_bot_controllers
+    from .afdev_bio_restart import inspect_bio_restartplayer
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
         inspect_bio_addbots, build_addbots_trampoline,
     )
     from afdev_bio_native_census import scan_native_bot_controllers
+    from afdev_bio_restart import inspect_bio_restartplayer
 
 
 def _configure_utf8_stdio():
@@ -5957,24 +5959,16 @@ def verify_direct_startup_world(hproc, hthread, gworld, authority,
           f"game={game_class!r}; native URL consumed; second OPEN skipped.")
 
 
-def invoke_verified_bio_addbots_on_game_thread(hproc, hthread, game_info):
-    """Call one stock Bio GameInfo.AddBots(1) through verified UE3 ProcessEvent.
-
-    This exact-build gate reads the original native ProcessEvent entry/return
-    bytes and the reflected AddBots UFunction plus its one-int argument.
-    A mismatch prevents any native call. Nothing is patched on disk.
-    """
-    signature = inspect_bio_addbots(
-        hproc, game_info,
-        read_u32=read_u32,
-        read_remote=read_remote,
-        construct_fname=lambda proc, _thread, name: _pve_construct_fname(
-            proc, hthread, name
-        ),
-        find_field=_pve_find_field,
-    )
+def _invoke_checked_bio_gameinfo_function(hproc, hthread, game_info,
+                                          signature, parameter_value,
+                                          function_label):
+    """One exact-build verified ProcessEvent call; caller preflights ABI/actor."""
+    if not 0 < int(parameter_value) < 0x7FFF0000:
+        raise ValueError("invalid Bio native function parameter")
+    if not 0x10000 <= int(signature["function"]) < 0x7FFF0000:
+        raise ValueError("invalid verified UFunction pointer")
     print(
-        "[AFDEV-BIO-BOT] Verified GameInfo.AddBots native signature: "
+        f"[AFDEV-BIO-BOT] Native {function_label} signature: "
         + json.dumps(signature, sort_keys=True),
         flush=True,
     )
@@ -5982,17 +5976,17 @@ def invoke_verified_bio_addbots_on_game_thread(hproc, hthread, game_info):
         hproc, None, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE
     )
     if not remote:
-        winerr("VirtualAllocEx(Bio native AddBots)")
+        winerr(f"VirtualAllocEx(Bio {function_label})")
     remote = int(ctypes.cast(remote, ctypes.c_void_p).value)
     param_ptr = remote + 0x100
     done_ptr = remote + 0x200
     code_ptr = remote + 0x500
-    write_remote(hproc, param_ptr, struct.pack("<I", 1))
+    write_remote(hproc, param_ptr, struct.pack("<I", parameter_value))
     write_remote(hproc, done_ptr, struct.pack("<I", 0))
     suspended = False
     prev = kernel32.SuspendThread(hthread)
     if prev == 0xFFFFFFFF:
-        winerr("SuspendThread(Bio AddBots)")
+        winerr(f"SuspendThread(Bio {function_label})")
     suspended = True
     try:
         if prev != 0:
@@ -6005,7 +5999,7 @@ def invoke_verified_bio_addbots_on_game_thread(hproc, hthread, game_info):
         if not kernel32.Wow64GetThreadContext(
             hthread, ctypes.byref(ctx)
         ):
-            winerr("Wow64GetThreadContext(Bio AddBots)")
+            winerr(f"Wow64GetThreadContext(Bio {function_label})")
         code = build_addbots_trampoline(
             int(game_info), int(signature["function"]), param_ptr,
             done_ptr, int(ctx.Eip),
@@ -6015,9 +6009,9 @@ def invoke_verified_bio_addbots_on_game_thread(hproc, hthread, game_info):
         if not kernel32.Wow64SetThreadContext(
             hthread, ctypes.byref(ctx)
         ):
-            winerr("Wow64SetThreadContext(Bio AddBots)")
+            winerr(f"Wow64SetThreadContext(Bio {function_label})")
         if kernel32.ResumeThread(hthread) == 0xFFFFFFFF:
-            winerr("ResumeThread(Bio AddBots)")
+            winerr(f"ResumeThread(Bio {function_label})")
         suspended = False
 
         deadline = time.monotonic() + 15.0
@@ -6030,7 +6024,8 @@ def invoke_verified_bio_addbots_on_game_thread(hproc, hthread, game_info):
                 # already-validated engine Exec trampoline.
                 return {
                     "dispatch": "GameInfo.UObject.ProcessEvent",
-                    "original_addbots_function": True,
+                    "function_name": function_label,
+                    "original_addbots_function": function_label == "AddBots",
                     "function_flags": int(signature["function_flags"]),
                     "parms_size": int(signature["parms_size"]),
                     "trampoline_completed": True,
@@ -6038,11 +6033,60 @@ def invoke_verified_bio_addbots_on_game_thread(hproc, hthread, game_info):
                 }
             time.sleep(0.02)
         raise RuntimeError(
-            "Native GameInfo.AddBots ProcessEvent did not return within 15 seconds"
+            f"Native GameInfo.{function_label} ProcessEvent did not return within 15 seconds"
         )
     finally:
         if suspended:
             kernel32.ResumeThread(hthread)
+
+
+def invoke_verified_bio_addbots_on_game_thread(hproc, hthread, game_info):
+    """Spawn one stock native bot through reflected GameInfo.AddBots(1)."""
+    signature = inspect_bio_addbots(
+        hproc, game_info,
+        read_u32=read_u32,
+        read_remote=read_remote,
+        construct_fname=lambda proc, _thread, name: _pve_construct_fname(
+            proc, hthread, name
+        ),
+        find_field=_pve_find_field,
+    )
+    return _invoke_checked_bio_gameinfo_function(
+        hproc, hthread, game_info, signature, 1, "AddBots"
+    )
+
+
+def invoke_verified_bio_restart_on_game_thread(hproc, hthread, game_info,
+                                              controller, census):
+    """Attempt original GameInfo.RestartPlayer for a verified orphan native bot."""
+    controller_id = f"0x{int(controller):08X}"
+    census_now = census()
+    actors = census_now.get("bot_controllers", [])
+    matches = [
+        bot for bot in actors
+        if bot.get("controller") == controller_id
+        and bot.get("class") in ("TGTeamBot", "TGBot", "UTBot")
+    ]
+    if census_now.get("status") != "native_actor_census_completed" or len(matches) != 1:
+        raise ValueError("target TGTeamBot controller missing or not uniquely verified")
+    bot = matches[0]
+    if bot.get("pawn_status") != "not_possessed":
+        raise ValueError(
+            f"native bot pawn state is not a verified null pointer: {bot.get('pawn_status')}"
+        )
+    if not bot.get("pri_pointer"):
+        raise ValueError("native bot has no verified PlayerReplicationInfo; abort restart")
+    signature = inspect_bio_restartplayer(
+        hproc, game_info, controller,
+        read_u32=read_u32, read_remote=read_remote,
+        construct_fname=lambda proc, _thread, name: _pve_construct_fname(
+            proc, hthread, name
+        ),
+        find_field=_pve_find_field,
+    )
+    return _invoke_checked_bio_gameinfo_function(
+        hproc, hthread, game_info, signature, controller, "RestartPlayer"
+    )
 
 
 def main():
