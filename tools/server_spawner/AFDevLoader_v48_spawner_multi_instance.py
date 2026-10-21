@@ -7186,6 +7186,79 @@ def main():
                             ),
                             publish=publish_bio_probe,
                         )
+                        # A genuine native TGTeamBot was created in the
+                        # October 21 Bio run, but it had no Pawn. A second
+                        # experimental step can ask the ORIGINAL Bio GameInfo
+                        # to RestartPlayer(bot). Never retry on an invalid
+                        # pointer, unverified pawn state or missing PRI.
+                        if os.environ.get("AF_BIO_BOT_RESTART", "0").strip() == "1":
+                            bot_probe["restart_status"] = "preflight"
+                            publish_bio_probe(bot_probe)
+                            current_census = scan_native_bot_controllers(
+                                pi.hProcess, final_gworld,
+                                int(bio_authority.get("game_info") or 0),
+                                read_u32=read_u32, read_remote=read_remote,
+                            )
+                            candidates = [
+                                actor for actor in current_census.get("bot_controllers", [])
+                                if actor.get("class") == "TGTeamBot"
+                                and actor.get("pawn_status") == "not_possessed"
+                                and actor.get("pri_pointer")
+                            ]
+                            if (
+                                current_census.get("status") != "native_actor_census_completed"
+                                or len(candidates) != 1
+                                or current_census.get("recognized_bot_controllers") != 1
+                                or current_census.get("possessed_bot_pawns") != 0
+                                or read_u32(pi.hProcess, int(bio_authority["game_info"]) + 0x244) != 1
+                            ):
+                                bot_probe["restart_status"] = "blocked_invalid_native_bot_state"
+                                bot_probe["restart_census"] = current_census
+                            else:
+                                controller = int(candidates[0]["controller"], 16)
+                                bot_probe["restart_status"] = "dispatching_original_restartplayer"
+                                bot_probe["restart_census_before"] = current_census
+                                publish_bio_probe(bot_probe)
+                                try:
+                                    bot_probe["restart_call"] = invoke_verified_bio_restart_on_game_thread(
+                                        pi.hProcess, pi.hThread,
+                                        int(bio_authority["game_info"]), controller,
+                                        lambda: scan_native_bot_controllers(
+                                            pi.hProcess, final_gworld,
+                                            int(bio_authority["game_info"]),
+                                            read_u32=read_u32,
+                                            read_remote=read_remote,
+                                        ),
+                                    )
+                                    bot_probe["restart_status"] = "native_restart_returned_unverified"
+                                    publish_bio_probe(bot_probe)
+                                    samples = []
+                                    for delay in (0.15, 0.35, 0.70, 1.10):
+                                        time.sleep(delay)
+                                        snapshot = scan_native_bot_controllers(
+                                            pi.hProcess, final_gworld,
+                                            int(bio_authority["game_info"]),
+                                            read_u32=read_u32,
+                                            read_remote=read_remote,
+                                        )
+                                        samples.append(snapshot)
+                                        if snapshot.get("possessed_bot_pawns", 0) > 0:
+                                            break
+                                    bot_probe["restart_census_samples"] = samples
+                                    bot_probe["restart_observed_pawn"] = any(
+                                        s.get("status") == "native_actor_census_completed"
+                                        and s.get("possessed_bot_pawns", 0) > 0
+                                        for s in samples
+                                    )
+                                    bot_probe["restart_status"] = (
+                                        "native_restart_pawn_observed_unverified"
+                                        if bot_probe["restart_observed_pawn"] else
+                                        "native_restart_no_pawn_observed"
+                                    )
+                                except Exception as exc:
+                                    bot_probe["restart_status"] = "native_restart_failed"
+                                    bot_probe["restart_error"] = f"{type(exc).__name__}: {exc}"
+                            publish_bio_probe(bot_probe)
                     except Exception as exc:
                         bot_probe = {
                             "status": "error",
