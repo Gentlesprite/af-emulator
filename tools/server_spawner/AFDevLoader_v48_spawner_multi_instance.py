@@ -30,6 +30,7 @@ import threading
 import time
 import uuid
 import json
+import re
 
 try:
     from .afdev_bio_bot_probe import plan_from_environment, run_native_probe
