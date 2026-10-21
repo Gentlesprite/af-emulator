@@ -6409,6 +6409,17 @@ def main():
     bio_pc_team_setup_enabled = (
         os.environ.get("AF_BIO_PC_TEAM_SETUP_PROBE", "0").strip() == "1"
     )
+    bio_early_login_enabled = (
+        os.environ.get("AF_BIO_PC_EARLY_LOGIN_SETUP", "0").strip() == "1"
+    )
+    if bio_early_login_enabled and not (
+        bio_controller_probe_enabled and bio_pc_team_setup_enabled
+        and bio_controller_pawn_enabled
+    ):
+        raise SystemExit(
+            "AF_BIO_PC_EARLY_LOGIN_SETUP requires Bio Controller, "
+            "Team and Pawn probes all enabled"
+        )
     bio_pc_weapon_enabled = (
         os.environ.get("AF_BIO_PC_WEAPON_BOOTSTRAP", "0").strip() == "1"
     )
