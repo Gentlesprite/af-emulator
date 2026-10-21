@@ -273,3 +273,28 @@ The persistent capture now also contains bounded named UnrealScript UObject refe
 **Next required check:** one new Mutation/Horror City match with `AF_BIO_BOT_COUNT=1`, `AF_BIO_BOT_RESTART` unset, using the updated feature branch. Upload the automatically saved newest `runtime/bio-bot-captures/BIO_NATIVE_*.json`. Confirm `native_census.bot_controllers[0].pri_loadout.count`, `spawn_environment.pawn_examples[0].controller_pri_loadout.count`, decoded PRI masks, and resolved live `script_symbol_references`. If native bot loadout is uninitialized relative to the human's, the next implementation must initialize the missing original bot state through a verified UE3 path rather than spoofing human clients or forcing Pawn pointers.
 
 **Current state:** stock general bot eligibility rejects mode 516 (requires 4098), native `TGTeamBot` creation works, but Bio Pawn/possession is still blocked. Advanced Python tactics remain dry-run.
+
+## Sixth live Bio run — exact original controller-type incompatibility identified (2026-10-21, 15:47)
+
+**Uploaded original evidence:** `BIO_NATIVE_room-1-slot-0_PID10792_20261021-114739-774695.json` (88,206 bytes), screenshot and `Pasted text(20261021-114651).txt`. The live capture contains **24 original UFunction scripts**, **149 named UObject/field symbols resolved from 153 candidates**, and the real server's actor census.
+
+**Native engine observation:**
+- Bio mode 516 on `Bio-Capital_4_Main`; `GameInfo.AddBots(1)` completed, `NumBots 0→1`, one `TGTeamBot` at `0x18FE3800`, `TGBioPlayerReplicationInfo` at `0x23D62800`.
+- The replicated bot is **bBot=true**, **bIsSpectator=false**, **bOnlySpectator=false**, **bWaitingPlayer=false**, **bOutOfLives=false**, but **bDead=true**. That matches the user's *Enigma / Dead* scoreboard screenshot; do not conflate this with a healthy spawned pawn.
+- The bot's `CharInfo.CharData.ItemEquipItemIDs` array is **populated**, count **14**, capacity **17**. The real human's corresponding array has **22**, capacity **40**. A completely missing loadout therefore does **not** explain the bot's failure; the differences in equipment identity/validity were not established (private IDs were intentionally never collected).
+- The native bot's `Controller.Pawn` pointer is exactly **null** and **no unpossessed Pawn actor exists**. Bio's default Pawn is valid (`TGBioPlayerPawn_Content`), and the human has a possessed Pawn. There are 36 Bio native spawn points.
+
+**New decisive script evidence:**
+- The actual loaded `TGBioMatch.SpawnDefaultPawnFor` (2,014 script bytes, SHA-256 `85def262...` in prior run, relocated binary layout in latest run) contains **two exact `EX_DynamicCast (0x2E)` operands targeting UClass `TGBioPlayerController`**, at script byte offsets **6** and **153**.
+- The actual loaded `TGBioMatch.ChoosePlayerStart` (1,583 bytes) contains another **two exact `TGBioPlayerController` dynamic-cast operands**, at offsets **40** and **71**.
+- Actual `TGTeamGame.RestartPlayer` references a `TGTeamPlayerController` cast, and `TGGame.RestartPlayer` a `TGPlayerController` cast; `TGBioMatch.RestartPlayer` also has a general `PlayerController` cast at offset **1088**.
+- **But** original stock `AddBots` instantiates **`TGTeamBot`** (AIController family), not `TGBioPlayerController` (player-controller family). Bio-specific spawning code's explicit controller casts are thus a strong direct **controller-type mismatch** and a more plausible structural cause than a nonexistent map, empty equipment, or spectator PRI flags.
+- These are validated opcode-and-pointer matches from the user's complete original-script evidence, **not** proof of the exact runtime branch. A full original UE3 interpreter trace has not been captured. Do not overwrite class pointers, fake inheritance, or force-call latent movement to bypass this incompatibility.
+
+**Engineering changes pushed:**
+- The offline, no-install `afdev_bio_bytecode_audit.py` now reports every verified `EX_DynamicCast` to Bio/player-controller types found in the important loaded scripts, and flags `bio_specific_controller_casts_vs_stock_bot_class` as a class compatibility warning, distinct from a *confirmed blocking execution branch*.
+- The next read-only native census will collect the **actual UClass.Super ancestry** of the bot and human Pawn controller and report `is_bio_player_controller_subclass`, so future captures can establish original inheritance compatibility directly. No game writes or new ProcessEvent calls were added.
+
+**Immediate development consequence:** Stop trying the unchanged generic `AddBots`+Bio `RestartPlayer` path as though it could spawn a playable Mutation bot. A successful implementation needs a *Bio-compatible authoritative actor lifecycle* (controller creation, Team/PRI integration, Pawn spawn/possession, infection/mutation role transition, replication, movement and combat). Any base-class restart bypass remains speculative and should not be dispatched without reflected ABI checks and isolated risk-gated testing. The Advanced Python AI planner is still off the native game actuator path.
+
+The latest uploaded evidence has been analyzed: **do not request the user re-run this same unchanged test**. Wait until a concrete new native-compatible spawn mechanism is implemented or an additional specific runtime observation becomes indispensable.
