@@ -7278,6 +7278,19 @@ def main():
                         Path(str(ready_file) + ".bio-bot-probe.json")
                         if ready_file else None
                     )
+                    # Preserve late team/inventory/round checkpoints across
+                    # ephemeral DS room TEMP teardown. Never upload IDs/items.
+                    persistent_bio_probe_path = (
+                        Path(__file__).resolve().parents[2]
+                        / "runtime" / "bio-bot-captures"
+                        / ("BIO_PROGRESS_%s_PID%d.json" % (
+                            re.sub(r"[^A-Za-z0-9_-]", "_", str(args.instance_id))[:72],
+                            int(pi.dwProcessId),
+                        ))
+                    )
+                    persistent_bio_probe_path.parent.mkdir(
+                        parents=True, exist_ok=True
+                    )
 
                     def publish_bio_probe(snapshot):
                         print(
@@ -7285,17 +7298,18 @@ def main():
                             + json.dumps(snapshot, sort_keys=True),
                             flush=True,
                         )
-                        if bot_probe_path is None:
-                            return
-                        try:
-                            temp_path = Path(str(bot_probe_path) + ".tmp")
-                            temp_path.write_text(
-                                json.dumps(snapshot, indent=2, sort_keys=True) + "\n",
-                                encoding="utf-8",
-                            )
-                            os.replace(temp_path, bot_probe_path)
-                        except OSError as exc:
-                            print(f"[AFDEV-BIO-BOT] Report write failed: {exc}")
+                        for location in (bot_probe_path, persistent_bio_probe_path):
+                            if location is None:
+                                continue
+                            try:
+                                temp_path = Path(str(location) + ".tmp")
+                                temp_path.write_text(
+                                    json.dumps(snapshot, indent=2, sort_keys=True) + "\n",
+                                    encoding="utf-8",
+                                )
+                                os.replace(temp_path, location)
+                            except OSError as exc:
+                                print(f"[AFDEV-BIO-BOT] Report write failed: {exc}")
 
                     publish_bio_probe({
                         "status": "probe_starting",
