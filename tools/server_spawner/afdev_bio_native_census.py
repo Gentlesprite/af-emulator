@@ -412,6 +412,21 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                 pc_pawn = safe_u(actor + pawn_off) if pawn_off is not None else None
                 pc_pri = safe_u(actor + pri_off) if pri_off is not None else None
                 pc_player = safe_u(actor + session_off) if session_off is not None else None
+                # TGGame.RestartPlayer and TGTeamGame.RestartPlayer check this
+                # exact original boolean: a sessionless spawned PC may wait
+                # forever for a client load-completion signal.
+                loading_flag = reflected_field(
+                    cls, "bWaitingLoadingProcessComplete", "BoolProperty", 4
+                )
+                loading_state = None
+                if loading_flag is not None:
+                    word = safe_u(actor + loading_flag[0])
+                    mask = safe_u(loading_flag[1] + 0x84)
+                    if (
+                        word is not None and mask is not None and mask > 0
+                        and mask & (mask - 1) == 0
+                    ):
+                        loading_state = bool(word & mask)
                 if len(result["bio_player_controllers"]) < 16:
                     result["bio_player_controllers"].append({
                         "controller": f"0x{actor:08X}",
@@ -421,6 +436,8 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                         "has_player_replication_info": _valid_ptr(pc_pri),
                         "has_session_player_object": _valid_ptr(pc_player),
                         "player_object_property_reflected": session_off is not None,
+                        "waiting_for_client_load_complete": loading_state,
+                        "waiting_for_client_load_property_reflected": loading_flag is not None,
                         "pri_match_state": read_pri_match_state(pc_pri),
                         "lifecycle": actor_lifecycle_fields(actor, cls),
                     })
