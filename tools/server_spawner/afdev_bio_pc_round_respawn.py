@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import struct
 
+# Exact headers for the original PH x86 server, not guessed ABI values.
+UFUNCTION_VTABLE = 0x01A1ECE0
+ORIGINAL_SCRIPT_THUNK = 0x0048DB10
+
 try:
     from .afdev_bio_pawn_activation import create_reflection
 except ImportError:
@@ -23,7 +27,8 @@ class BioRoundRespawnProbe:
     """Single infection->round-reset transition, at most one native respawn."""
 
     def __init__(self, *, original_controller, mode_id, game_info, hproc,
-                 read_u32, read_remote, census, invoke, publish=None):
+                 read_u32, read_remote, census, invoke, publish=None,
+                 verified_signatures=None):
         if mode_id != 516 or not (
             type(original_controller) is int
             and 0x10000 <= original_controller < 0x7FFF0000
@@ -34,6 +39,7 @@ class BioRoundRespawnProbe:
         self.game_info, self.hproc = game_info, hproc
         self.read_u32, self.read_remote = read_u32, read_remote
         self.census, self.invoke, self.publish = census, invoke, publish
+        self.verified_signatures = verified_signatures or {}
         self.saw_zombie = False
         self.reset_candidate = None
         self.attempted = False
@@ -140,6 +146,36 @@ class BioRoundRespawnProbe:
                 "round_respawn_blocked_or_failed",
                 error=f"{type(exc).__name__}: {exc}",
             )
+
+    def _cached_original_signature(self, key, declaring_class, name,
+                                   expected_params, expected_script, expected_flags):
+        """Reuse previously reflected original ABI during the round reset.
+
+        The first Pawn probe must have checked these same UFunction properties.
+        Recheck their live headers and fail closed if any bytecode or thunk
+        descriptor changed. Do not scan the entire UField list again.
+        """
+        sig = self.verified_signatures.get(key)
+        if not isinstance(sig, dict) or any((
+            sig.get("declaring_class") != declaring_class,
+            sig.get("name") != name,
+            sig.get("parms_size") != expected_params,
+            sig.get("function_flags") != expected_flags,
+        )):
+            raise ValueError("missing verified original " + declaring_class + "." + name)
+        ptr = sig.get("function")
+        if type(ptr) is not int or not 0x10000 <= ptr < 0x7FFF0000 or ptr % 4:
+            raise ValueError("original cached UFunction pointer invalid")
+        if (
+            self.read_u32(self.hproc, ptr) != UFUNCTION_VTABLE
+            or self.read_u32(self.hproc, ptr + 0x58) != expected_script
+            or self.read_u32(self.hproc, ptr + 0xAC) != expected_flags
+            or self.read_u32(self.hproc, ptr + 0xC8) != ORIGINAL_SCRIPT_THUNK
+            or struct.unpack("<H", self.read_remote(self.hproc, ptr + 0xBE, 2))[0]
+               != expected_params
+        ):
+            raise ValueError("original cached UFunction ABI no longer matches")
+        return sig
 
     def _respawn(self, previous, human_controller, human_pawn):
         # Force a second fresh census immediately before the native call.
