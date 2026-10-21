@@ -140,3 +140,26 @@ py -3.12 .\\tools\\server_spawner\\afdev_bio_live_census.py `
 Run only while that PID exists; if it has exited, the script will report unavailable and perform **no action**. Send `BIO_LIVE_DIAGNOSTIC.json`. That evidence should determine if the missing piece is available PlayerStart actors, a Pawn spawned but not possessed, or missing controller/PRI attributes; it still cannot conclusively distinguish every UnrealScript early-return branch.
 
 **Active status:** genuine native bot controller and PRI **verified**; live Pawn absent even after one original RestartPlayer; Advanced Python AI **offline only**, not controlling a live character. `main` and the native ServerMove patch remain untouched.
+
+## Third live Bio diagnostic and next read-only investigation (2026-10-21, 11:31)
+
+The user supplied the full new `loader(20261021-073052).log`, `SESSION_READY(6).json`, `SESSION_READY.json.bio-bot-probe(3).json`, a gameplay screenshot, and a complete pasted terminal session. Their attempted live-census command failed because it addressed the **previous**, deleted `assaultfire-ds-hv8bm_de` runtime folder; the new server startup explicitly advertised `assaultfire-ds-joxbvbhm`. This is a runtime-path issue, not evidence of a failed scan.
+
+The new run reconfirms: a genuine `TGTeamBot` controller and `TGBioPlayerReplicationInfo`, `NumBots` 0→1, `Pawn` strictly null before and after original `RestartPlayer`, and a retail scoreboard entry named Enigma marked dead. Crucially, the expanded scan shows **36** native Bio spawn points (`TGBioPlayerStart` and `TGBioZombieStart`), plus **one correctly possessed human `TGBioPlayerPawn_Content`**. Thus the map does contain spawn positions and the pawn class can spawn at least for humans; the issue is specifically in the bot lifecycle/eligibility, not the absence of the native map assets. Shared PRI BoolProperty raw DWORDs (`0x40` at the same `+520` storage) are **not decoded flags**: multiple properties share a word and require their individual bitmasks before any `bBot`/`bIsSpectator` conclusions.
+
+Original `TGTeamGame.RestartPlayer` in the historical dump was 235 script bytes; the **actual live Bio** `RestartPlayer` logged **1204 script bytes**, flags `0x00820002`. This is compelling evidence the Bio game executes a materially different override; do not bypass it with an unverified generic parent call or force-fill the Pawn pointer. The `RestartPlayer` trampoline completed but no new Pawn was created; adding more restarts is not useful.
+
+**Implemented now:** an optional read-only live UnrealScript exporter in `afdev_bio_script_probe.py` and integrated `afdev_bio_live_census.py`. It traverses the actual class hierarchy and exports bounded metadata for `RestartPlayer`, `SpawnDefaultPawnFor`, `ChoosePlayerStart`, `CanAddBotInThisGameMode`, `AddBot`, `AddBots`, etc. With `--include-scripts`, the same tool writes their exact live script bytes as hex for offline analysis. No game-thread suspension, remote writes, spawning, or code injection are performed. Correctly handles byte-aligned (not necessarily 4-byte-aligned) `FNameEntry` and script byte buffers. Validated on the stored PH dump: recovered **19 original UE3 methods**, with byte lengths matching their reflected script lengths, including inherited `TGGame` and `GameInfo` implementations.
+
+The live-census CLI supports **`--latest`**, which scans the bounded current TEMP `assaultfire-ds-*` directories and requires the `SESSION_READY.json` PID and GWorld to match the *currently running* AFDEV process; this eliminates stale path copy/paste from prior runs. Stop if no valid process is found; do not restart a match just for this investigation.
+
+**Next evidence collection, if current AFDEV process is still running** (feature branch refreshed first):
+
+```powershell
+git pull --ff-only origin feature/intelligent-match-bots
+py -3.12 .\\tools\\server_spawner\\afdev_bio_live_census.py --latest --include-scripts --output .\\BIO_LIVE_DIAGNOSTIC.json
+```
+
+Send `BIO_LIVE_DIAGNOSTIC.json`. It contains the *loaded* Bio-specific function bodies for diagnosis and the latest Pawn/PRI/spawn-point census. It may be larger than the earlier diagnostics because it includes bytecode hex, but remains bounded. No new match test is needed if the game is still running; otherwise the next game session must stay alive while the read-only command executes.
+
+**Current status:** Native bot controller creation and PRI replication verified; Bio Pawn creation still fails; the Python Advanced AI is standalone and must not be wired into gameplay until the UE3 Pawn/possession barrier is solved.
