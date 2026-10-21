@@ -32,6 +32,8 @@ TARGET_NAMES = frozenset((
     "Killed", "DirectEndRound", "GenericEndRound", "TurnToZombie",
     "AddInventoryFor", "AddFunctionalItemFor", "SetPlayerDefaults",
     "ChangeTeam", "PickTeam", "SetTeam", "Logout",
+    # Needed for the legitimate Bio PlayerController lifecycle alternative.
+    "SpawnPlayerController", "PostLogin", "BotLogin",
 ))
 
 
