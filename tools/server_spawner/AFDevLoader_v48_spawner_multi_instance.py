@@ -46,6 +46,7 @@ try:
     from .afdev_bio_inventory_activation import run_one_bio_inventory_initialization
     from .afdev_bio_lifecycle import BioLifecycleRecorder
     from .afdev_bio_player_controller_probe import run_one_bio_controller_creation
+    from .afdev_bio_player_pawn_probe import run_one_bio_pc_pawn_probe
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -61,6 +62,7 @@ except ImportError:
     from afdev_bio_inventory_activation import run_one_bio_inventory_initialization
     from afdev_bio_lifecycle import BioLifecycleRecorder
     from afdev_bio_player_controller_probe import run_one_bio_controller_creation
+    from afdev_bio_player_pawn_probe import run_one_bio_pc_pawn_probe
 
 
 def _configure_utf8_stdio():
@@ -6392,6 +6394,14 @@ def main():
     bio_controller_probe_enabled = (
         os.environ.get("AF_BIO_PLAYER_CONTROLLER_PROBE", "0").strip() == "1"
     )
+    bio_controller_pawn_enabled = (
+        os.environ.get("AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE", "0").strip() == "1"
+    )
+    if bio_controller_pawn_enabled and not bio_controller_probe_enabled:
+        raise SystemExit(
+            "AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE requires "
+            "AF_BIO_PLAYER_CONTROLLER_PROBE=1"
+        )
     if bio_controller_probe_enabled:
         if not bio_bot_plan or int(args.mode_id) != 516:
             raise SystemExit(
@@ -7314,10 +7324,49 @@ def main():
                                 publish=publish_bio_probe,
                             )
                             print(
-                                "[AFDEV-BIO-BOT] Bio controller-only stage: "
+                                "[AFDEV-BIO-BOT] Native Bio controller stage: "
                                 + str(bot_probe.get("status")),
                                 flush=True,
                             )
+                            if bio_controller_pawn_enabled:
+                                initial = dict(bot_probe)
+                                if initial.get("status") != "original_bio_controller_created_with_pri_sessionless":
+                                    bot_probe["bio_pc_pawn_activation"] = {
+                                        "status": "blocked_no_verified_original_bio_pc",
+                                        "attempted_spawn_calls": 0,
+                                        "attempted_possess_calls": 0,
+                                    }
+                                else:
+                                    bot_probe["bio_pc_pawn_activation"] = run_one_bio_pc_pawn_probe(
+                                        stage1=initial,
+                                        mode_id=int(args.mode_id),
+                                        game_info=gi,
+                                        hproc=pi.hProcess,
+                                        read_u32=read_u32,
+                                        read_remote=read_remote,
+                                        census=lambda: scan_native_bot_controllers(
+                                            pi.hProcess, final_gworld, gi,
+                                            read_u32=read_u32,
+                                            read_remote=read_remote,
+                                        ),
+                                        invoke=lambda actor, sig, buf, label, return_offset=None: (
+                                            _invoke_checked_bio_gameinfo_function(
+                                                pi.hProcess, pi.hThread, actor,
+                                                sig, 0, label,
+                                                payload=buf,
+                                                return_offset=return_offset,
+                                            )
+                                        ),
+                                        publish=lambda stage: publish_bio_probe({
+                                            **bot_probe, "bio_pc_pawn_activation": stage,
+                                        }),
+                                    )
+                                publish_bio_probe(bot_probe)
+                                print(
+                                    "[AFDEV-BIO-BOT] Native Bio controller/Pawn stage: "
+                                    + str(bot_probe["bio_pc_pawn_activation"].get("status")),
+                                    flush=True,
+                                )
                         else:
                             bot_probe = run_native_probe(
                                 bio_bot_plan,
