@@ -14,9 +14,11 @@ import re
 
 try:
     from .afdev_bio_script_probe import inspect_live_game_scripts
+    from .afdev_bio_script_symbols import resolve_script_references
     from .afdev_bio_native_census import scan_native_bot_controllers
 except ImportError:
     from afdev_bio_script_probe import inspect_live_game_scripts
+    from afdev_bio_script_symbols import resolve_script_references
     from afdev_bio_native_census import scan_native_bot_controllers
 
 
@@ -65,6 +67,17 @@ def persist_bio_evidence(
         )
     except (OSError, ValueError, RuntimeError, TypeError) as exc:
         evidence["script_capture_error"] = f"{type(exc).__name__}: {exc}"
+
+    if "script_inventory" in evidence:
+        try:
+            evidence["script_symbol_references"] = resolve_script_references(
+                hproc, evidence["script_inventory"],
+                read_u32=read_u32, read_remote=read_remote,
+            )
+        except (OSError, ValueError, RuntimeError, TypeError) as exc:
+            evidence["script_symbols_error"] = (
+                f"{type(exc).__name__}: {exc}"
+            )
 
     try:
         evidence["native_census"] = scan_native_bot_controllers(
