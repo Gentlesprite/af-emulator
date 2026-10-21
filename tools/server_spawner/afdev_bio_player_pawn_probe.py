@@ -211,6 +211,9 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
                 possession_source="original_base_gameinfo",
                 pawn=f"0x{pawn:08X}", after_possess=after_spawn,
                 equipment_state=_observed_equipment_state(after_spawn, ptr, pawn),
+                native_weapon_observed=_observed_equipment_state(
+                    after_spawn, ptr, pawn
+                ).get("native_weapon_observed", False),
             )
         if owner != "0x00000000":
             return checkpoint("spawned_pawn_already_has_wrong_owner",
@@ -307,6 +310,11 @@ def run_one_bio_pc_pawn_probe(*, stage1, mode_id, game_info, hproc,
             pawn=f"0x{pawn:08X}", native_pawn_possessed=owned,
             original_possess_dispatch=response, after_possess=after,
             equipment_state=_observed_equipment_state(after, ptr, pawn),
+            native_weapon_observed=(
+                owned and _observed_equipment_state(after, ptr, pawn).get(
+                    "native_weapon_observed", False
+                )
+            ),
         )
     except (ValueError, TypeError, KeyError, OSError, RuntimeError, struct.error) as exc:
         return checkpoint("bio_pc_pawn_probe_blocked_or_failed",
