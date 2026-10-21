@@ -8020,6 +8020,28 @@ def main():
                             "attempted_spawn_calls": 0,
                         }
                         publish_bio_probe(bot_probe)
+                else:
+                    # The stock RestartPlayer always rejects this sessionless
+                    # controller because no original client loading ack exists.
+                    # Make a deliberately disabled round recovery visible in
+                    # the persistent report; don't mislabel it as a failed
+                    # native respawn attempt.
+                    bot_probe["bio_pc_round_respawn"] = {
+                        "status": "disabled_by_config",
+                        "reason": "original_restartplayer_requires_client_loading_complete",
+                        "required_flag": "AF_BIO_PC_ROUND_RESPAWN_PROBE=1",
+                        "attempted_spawn_calls": 0,
+                        "attempted_possess_calls": 0,
+                        "native_round_respawn_observed": False,
+                    }
+                    publish_bio_probe(bot_probe)
+                    if bot_probe.get("bio_pc_pawn_activation", {}).get("native_pawn_possessed") is True:
+                        print(
+                            "[AFDEV-BIO-BOT] Round-two bot will NOT respawn: "
+                            "AF_BIO_PC_ROUND_RESPAWN_PROBE=0 "
+                            "(the original sessionless RestartPlayer is blocked).",
+                            flush=True,
+                        )
                 # Separate mutation-death revival from human round reset.
                 # The original server rejects the ordinary zombie respawn for
                 # sessionless PCs after the Terminator death-effect timer.
