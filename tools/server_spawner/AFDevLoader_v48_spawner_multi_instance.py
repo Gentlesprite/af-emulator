@@ -7841,6 +7841,37 @@ def main():
                         if bio_round_probe is not None and not bio_round_probe.done:
                             was_infected = bio_round_probe.saw_zombie
                             status = bio_round_probe.poll()
+                            if (
+                                bio_pc_weapon_enabled
+                                and bio_round_probe.done
+                                and status.get("native_round_respawn_observed") is True
+                            ):
+                                gi = bio_round_probe.game_info
+                                bot_probe["bio_pc_round_weapon_bootstrap"] = run_one_bio_pc_weapon_bootstrap(
+                                    bot_controller=bio_round_probe.controller,
+                                    game_info=gi, hproc=pi.hProcess,
+                                    read_u32=read_u32, read_remote=read_remote,
+                                    census=lambda: scan_native_bot_controllers(
+                                        pi.hProcess, final_gworld, gi,
+                                        read_u32=read_u32, read_remote=read_remote,
+                                    ),
+                                    invoke=lambda actor, sig, buf, label, return_offset=None: (
+                                        _invoke_checked_bio_gameinfo_function(
+                                            pi.hProcess, pi.hThread, actor,
+                                            sig, 0, label, payload=buf,
+                                            return_offset=return_offset,
+                                        )
+                                    ),
+                                    publish=lambda state: publish_bio_probe({
+                                        **bot_probe, "bio_pc_round_weapon_bootstrap": state,
+                                    }),
+                                )
+                                publish_bio_probe(bot_probe)
+                                print(
+                                    "[AFDEV-BIO-BOT] Round-two weapon bootstrap: "
+                                    + str(bot_probe["bio_pc_round_weapon_bootstrap"].get("status")),
+                                    flush=True,
+                                )
                             if bio_round_probe.done or (
                                 bio_round_probe.saw_zombie and not was_infected
                             ):
