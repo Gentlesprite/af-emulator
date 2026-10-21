@@ -213,14 +213,9 @@ class BioRoundRespawnProbe:
         start_chain = [n for _, n in ancestry(u(start + 0x34))]
         if not start_chain or start_chain[0] != "TGBioPlayerStart" or "PlayerStart" not in start_chain:
             return self._checkpoint("blocked_round_invalid_playerstart")
-        signature = method(
-            self.game_info, "GameInfo", "SpawnDefaultPawnFor",
-            parms_size=12, script_len=286, flags=0x00820002,
-            params=[
-                ("NewPlayer", "ObjectProperty", 0, 4, 1, False),
-                ("StartSpot", "ObjectProperty", 4, 4, 1, False),
-                ("ReturnValue", "ObjectProperty", 8, 4, 1, True),
-            ],
+        signature = self._cached_original_signature(
+            "original_spawn_function", "GameInfo", "SpawnDefaultPawnFor",
+            12, 286, 0x00820002,
         )
         self._checkpoint("dispatching_original_round_pawn_once",
                          attempted_spawn_calls=1)
@@ -252,13 +247,8 @@ class BioRoundRespawnProbe:
         chain = [n for _, n in ancestry(u(self.controller + 0x34))]
         if not chain or chain[0] != "TGBioPlayerController" or "TGPlayerController" not in chain:
             return self._checkpoint("blocked_round_controller_class")
-        poss = method(
-            self.controller, "TGPlayerController", "Possess",
-            parms_size=8, script_len=51, flags=0x00020802,
-            params=[
-                ("inPawn", "ObjectProperty", 0, 4, 1, False),
-                ("bVehicleTransition", "BoolProperty", 4, 4, 1, False),
-            ],
+        poss = self._cached_original_signature(
+            "possess", "TGPlayerController", "Possess", 8, 51, 0x00020802,
         )
         fresh = self.census()
         ready = self._authority(fresh)
