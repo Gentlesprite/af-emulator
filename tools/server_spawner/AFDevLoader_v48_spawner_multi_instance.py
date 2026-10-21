@@ -7365,7 +7365,14 @@ def main():
                                     existing.get("status") == "native_actor_census_completed"
                                     and len(humans) == 1
                                     and humans[0].get("class") == "TGBioPlayerController"
-                                    and humans[0].get("pawn")
+                                    and (
+                                        humans[0].get("pawn")
+                                        or (
+                                            bio_early_login_enabled
+                                            and (humans[0].get("pri_match_state") or {}).get("team_index") == 0
+                                            and humans[0].get("lifecycle", {}).get("bDeleteMe") is False
+                                        )
+                                    )
                                     and humans[0].get("has_player_replication_info")
                                     and humans[0].get("has_session_player_object")
                                     and read_u32(pi.hProcess, gi + 0x240) == 1
@@ -7391,6 +7398,7 @@ def main():
                                     )
                                 ),
                                 publish=publish_bio_probe,
+                                early_login_setup=bio_early_login_enabled,
                             )
                             print(
                                 "[AFDEV-BIO-BOT] Native Bio controller stage: "
@@ -7423,6 +7431,7 @@ def main():
                                         publish=lambda status: publish_bio_probe({
                                             **bot_probe, "bio_pc_team_setup": status,
                                         }),
+                                        allow_loading_human=bio_early_login_enabled,
                                     )
                                 publish_bio_probe(bot_probe)
                                 print(
