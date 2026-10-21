@@ -112,3 +112,31 @@ py -3.12 .\\server\\assaultfire_server_v143b.py --server-only
 Create **Mutation → Horror City** (Mode 516, Map 39, at least two slots) and enter normally. Watch `[DS-SPAWNER] BIO-BOT ... restart=...`. The report is beside your live `SESSION_READY.json` as `SESSION_READY.json.bio-bot-probe.json`. **Stop and provide the loader log if AFDEV crashes**; never force or repeatedly invoke RestartPlayer. The `RestartPlayer` call remains experimental and could trigger unsuitable Bio state transitions. Do not start the Python Advanced AI sidecar; the native Pawn activation must be confirmed first.
 
 To revert this experimental restart without changing files, remove `AF_BIO_BOT_RESTART` and restart the server. The one-bot creation experiment itself remains controlled separately by `AF_BIO_BOT_COUNT`.
+
+## Second live Bio test — original RestartPlayer did not create a Pawn (2026-10-21, 11:14–11:15)
+
+User-supplied Mutation/Horror City screenshots and `SESSION_READY.json.bio-bot-probe(2).json` plus `loader(10).log` establish:
+
+- `GameInfo.AddBots(1)` succeeded **again**: `NumBots 0→1`; genuine `TGTeamBot` actor `0x19063800` with native `TGBioPlayerReplicationInfo` at `0x24082800`.
+- Bot controller's real reflected `Pawn` property at +472 (`0x1D8`) was **exactly null** at every observation; this is not just failure to find the property. `PRI` property was +476 (`0x1DC`).
+- `GameInfo.DefaultPawnClass` resolved to `TGBioPlayerPawn_Content`; the native class exists.
+- Opt-in original `GameInfo.RestartPlayer(NewPlayer=TGTeamBot)` finished its verified 4-byte argument native `ProcessEvent` trampoline; reflected flags `0x820002`, but **no Pawn was possessed** in four follow-up samples over roughly 2.3 seconds.
+- The actor count after `RestartPlayer` advanced 113→115, without a Pawn pointer on the bot; these two additional actors have **not** been identified and must not be called Pawn spawns.
+- Retail screenshot showed bot scoreboard entry **Aspect** marked `Dead`, consistent with a replication-only bot but not independently cross-linked to controller address.
+- ZONE `0xFF02` messages are not direct evidence about UE3 pawn spawning.
+
+**Next task is to locate the native spawn blockage**, not invoke `RestartPlayer` repeatedly or force `Pawn` pointers. The code now records UE3 `PlayerStart` and `Pawn` actor populations, the bot controller's `PawnClass`, GameInfo's `DefaultPawnClass`, the pawn pointer status and raw replication flag storage. It also reports which UnrealScript class declares the actual `RestartPlayer` UFunction, because the active Bio override may differ from the original TGTeamGame script.
+
+**Progress without restarting a match:** `tools/server_spawner/afdev_bio_live_census.py` is a standalone no-install Python 3.12 diagnostic which opens the exact AFDEV PID and GWorld from `SESSION_READY.json` with **Windows read-only process access** and locates the live `TGBioMatch` actor from the original UE3 actor list. It does not start, restart, patch, suspend, or inject anything. Verification against the original Windows dump: correctly discovered the exact historical `TGSVGame` GameInfo actor, four original `TGIFPlayerStart` actors and one possessed `TGSVPlayerPawn`. A new live Bio run is still required to observe Horror City's own classes if the old AFDEV process has ended.
+
+With the **existing game/DS still running** from the root of the feature branch:
+
+```powershell
+py -3.12 .\\tools\\server_spawner\\afdev_bio_live_census.py `
+  --ready-file "C:\\Users\\Admin\\AppData\\Local\\Temp\\assaultfire-ds-hv8bm_de\\room-1-slot-0\\SESSION_READY.json" `
+  --output .\\BIO_LIVE_DIAGNOSTIC.json
+```
+
+Run only while that PID exists; if it has exited, the script will report unavailable and perform **no action**. Send `BIO_LIVE_DIAGNOSTIC.json`. That evidence should determine if the missing piece is available PlayerStart actors, a Pawn spawned but not possessed, or missing controller/PRI attributes; it still cannot conclusively distinguish every UnrealScript early-return branch.
+
+**Active status:** genuine native bot controller and PRI **verified**; live Pawn absent even after one original RestartPlayer; Advanced Python AI **offline only**, not controlling a live character. `main` and the native ServerMove patch remain untouched.
