@@ -1387,6 +1387,7 @@ class DedicatedServerSpawner:
                         snapshot.get("restart_status"),
                         snapshot.get("restart_observed_pawn"),
                         snapshot.get("restart_error"),
+                        snapshot.get("persistent_capture"),
                         snapshot.get("reason"),
                         snapshot.get("error"),
                     )
@@ -1404,6 +1405,7 @@ class DedicatedServerSpawner:
                             f"restart={snapshot.get('restart_status', 'off')} "
                             f"restart_pawn={snapshot.get('restart_observed_pawn')} "
                             f"client_spawn_confirmed={int(snapshot.get('confirmed_spawned_bots') or 0)} "
+                            f"persistent_capture={snapshot.get('persistent_capture') or 'pending'} "
                             f"report={bio_bot_report}"
                         )
             time.sleep(0.10)
