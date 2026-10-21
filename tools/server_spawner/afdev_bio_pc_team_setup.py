@@ -11,6 +11,41 @@ except ImportError:
     from afdev_bio_pawn_activation import create_reflection
 
 
+
+def _human_pawn_transition_ok(previous, current, census, *, early_login):
+    """Allow only authentic first-login None->original Pawn, never Pawn swaps.
+
+    Native AFDEV may complete the real client's load while we reflect the
+    original SetTeam UFunction. A controller/Pawn pointer mismatch alone would
+    incorrectly fail this safe, normal login transition.
+    """
+    if (not isinstance(previous, dict) or not isinstance(current, dict)
+            or current.get("controller") != previous.get("controller")
+            or current.get("class") != "TGBioPlayerController"
+            or current.get("has_session_player_object") is not True
+            or current.get("has_player_replication_info") is not True
+            or (current.get("pri_match_state") or {}).get("team_index") != 0):
+        return False
+    old_pawn, new_pawn = previous.get("pawn"), current.get("pawn")
+    if old_pawn == new_pawn:
+        return new_pawn is not None or early_login
+    if not (early_login and old_pawn is None and new_pawn):
+        return False
+    if current.get("waiting_for_client_load_complete") is not False:
+        return False
+    matches = [
+        row for row in (census.get("spawn_environment") or {}).get(
+            "pawn_examples", []
+        ) if row.get("pawn") == new_pawn
+    ]
+    return (
+        len(matches) == 1
+        and matches[0].get("class") == "TGBioPlayerPawn_Content"
+        and matches[0].get("controller_raw_pointer") == current["controller"]
+        and (matches[0].get("lifecycle") or {}).get("bDeleteMe") is False
+    )
+
+
 def run_one_bio_pc_team_setup(*, stage1, game_info, hproc, read_u32,
                               read_remote, census, invoke, publish=None,
                               allow_loading_human=False):
@@ -52,8 +87,9 @@ def run_one_bio_pc_team_setup(*, stage1, game_info, hproc, read_u32,
                 or bot.get("has_player_replication_info") is not True
                 or bot_team.get("team_status") != "null"
                 or human.get("class") != "TGBioPlayerController"
-                or human.get("pawn") != baseline[0].get("pawn")
-                or (not allow_loading_human and not human.get("pawn"))
+                or not _human_pawn_transition_ok(
+                    baseline[0], human, before, early_login=allow_loading_human
+                )
                 or human.get("has_session_player_object") is not True
                 or human.get("has_player_replication_info") is not True
                 or real_team.get("team_status") != "reflected_team_index"
@@ -92,8 +128,9 @@ def run_one_bio_pc_team_setup(*, stage1, game_info, hproc, read_u32,
                 or live[0].get("has_session_player_object") is not False
                 or live[0].get("pawn") is not None
                 or (live[0].get("pri_match_state") or {}).get("team_status") != "null"
-                or real[0].get("pawn") != human["pawn"]
-                or real[0].get("has_session_player_object") is not True
+                or not _human_pawn_transition_ok(
+                    human, real[0], fresh, early_login=allow_loading_human
+                )
                 or (real[0].get("pri_match_state") or {}).get("team_pointer")
                    != real_team["team_pointer"]
                 or read_u32(hproc, game_info + 0x240) != 1
@@ -115,8 +152,10 @@ def run_one_bio_pc_team_setup(*, stage1, game_info, hproc, read_u32,
             and (bots[0].get("pri_match_state") or {}).get("team_index") == 0
             and (bots[0].get("pri_match_state") or {}).get("team_pointer")
                 == real_team["team_pointer"]
-            and humans_after[0].get("pawn") == human["pawn"]
-            and humans_after[0].get("has_session_player_object") is True
+            and _human_pawn_transition_ok(
+                human, humans_after[0], after,
+                early_login=allow_loading_human
+            )
             and read_u32(hproc, game_info + 0x240) == 1
             and read_u32(hproc, game_info + 0x244) == 0
         )
