@@ -13,8 +13,10 @@ import struct
 
 try:
     from .afdev_bio_pawn_activation import create_reflection
+    from .afdev_bio_default_bag_guard import verify_native_default_bag_fallback
 except ImportError:
     from afdev_bio_pawn_activation import create_reflection
+    from afdev_bio_default_bag_guard import verify_native_default_bag_fallback
 
 SUPPORTED_MODE = 516
 FUNC_FLAGS = 0x00020802
@@ -89,8 +91,13 @@ def run_one_bio_inventory_initialization(*, mode_id, game_info, hproc, census,
         if team.get("team_status") != "reflected_team_index" or team.get("team_index") not in (0, 1):
             return checkpoint("blocked_invalid_original_team", team=team)
         bag = team.get("bag_id")
-        if type(bag) is not int or bag < 0 or bag > 4:
+        if type(bag) is not int or bag < -1 or bag > 4:
             return checkpoint("blocked_invalid_original_bag", team=team)
+        # The stock original script uses -1 to mean no bag selected. Never
+        # invent an index or patch PRI.iCurBagID. A separate *read-only*
+        # UFunction bytecode preflight must prove that the currently loaded
+        # original method handles the sentinel before it can be invoked.
+        needs_default_bag = bag == -1
         loadout = bot.get("pri_loadout", {})
         if loadout.get("status") != "read_only_array_count" or not 1 <= loadout.get("count", 0) <= 64:
             return checkpoint("blocked_missing_bot_equipment", loadout=loadout)
@@ -115,9 +122,23 @@ def run_one_bio_inventory_initialization(*, mode_id, game_info, hproc, census,
             parms_size=4, script_len=FUNC_SCRIPT_LEN,
             flags=FUNC_FLAGS, params=list(FUNC_PARAMS),
         )
+        fallback = None
+        if needs_default_bag:
+            try:
+                fallback = verify_native_default_bag_fallback(
+                    hproc, signature, read_u32=read_u32,
+                    read_remote=read_remote, object_name=_name,
+                )
+            except (ValueError, OSError, RuntimeError) as exc:
+                return checkpoint(
+                    "blocked_unverified_native_default_bag",
+                    error=f"{type(exc).__name__}: {exc}",
+                    original_bag_id=bag,
+                )
         checkpoint("original_pvp_inventory_preflight_passed",
                    original_method=signature, team_index=team["team_index"],
-                   bag_id=bag, equipment_count=loadout["count"])
+                   bag_id=bag, default_bag_fallback=fallback,
+                   equipment_count=loadout["count"])
         checkpoint("dispatching_original_pvp_inventory_once", attempted_inventory_calls=1)
         dispatch = invoke(game_info, signature, struct.pack("<I", pawn_ptr),
                           "TGPVPGame.AddInventoryFor")
@@ -130,12 +151,15 @@ def run_one_bio_inventory_initialization(*, mode_id, game_info, hproc, census,
         weapon_class = pawn_after.get("weapon_class")
         has_chain = bool(pawn_after.get("inventory_chain_pointer"))
         has_weapon = bool(pawn_after.get("weapon_pointer"))
+        resolved_bag = bot_after.get("pri_match_state", {}).get("bag_id")
         return checkpoint(
             "native_weapon_equipped_client_unverified" if has_weapon
             else "native_inventory_created_weapon_unselected" if has_chain
             else "original_inventory_returned_no_native_weapon",
             dispatch=dispatch, inventory_chain_class=chain_class,
             weapon_class=weapon_class,
+            original_bag_id=bag, original_bag_after=resolved_bag,
+            default_bag_fallback=fallback,
             native_inventory_chain_observed=has_chain,
             native_weapon_observed=has_weapon,
             post_census=after,
