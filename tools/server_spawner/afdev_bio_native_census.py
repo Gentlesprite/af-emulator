@@ -322,12 +322,38 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                         )
                         if poff is not None:
                             human_pri = safe_u(owner + poff)
+                    weapon_off = property_offset(cls, "Weapon", "ObjectProperty")
+                    weapon = safe_u(actor + weapon_off) if weapon_off is not None else None
+                    weapon_cls = safe_u(weapon + UOBJECT_CLASS) if _valid_ptr(weapon) else None
+                    inventory_off = property_offset(
+                        cls, "InvManager", "ObjectProperty"
+                    )
+                    if inventory_off is None:
+                        inventory_off = property_offset(
+                            cls, "InventoryManager", "ObjectProperty"
+                        )
+                    inventory = safe_u(actor + inventory_off) if inventory_off is not None else None
+                    inventory_cls = safe_u(inventory + UOBJECT_CLASS) if _valid_ptr(inventory) else None
                     environment["pawn_examples"].append({
                         "pawn": f"0x{actor:08X}",
                         "class": class_name(cls),
                         "controller_property_offset": owner_off,
                         "controller_raw_pointer": (
                             f"0x{owner:08X}" if owner is not None else None
+                        ),
+                        "weapon_property_offset": weapon_off,
+                        "weapon_pointer": (
+                            f"0x{weapon:08X}" if _valid_ptr(weapon_cls) else None
+                        ),
+                        "weapon_class": (
+                            class_name(weapon_cls) if _valid_ptr(weapon_cls) else None
+                        ),
+                        "inventory_property_offset": inventory_off,
+                        "inventory_manager_pointer": (
+                            f"0x{inventory:08X}" if _valid_ptr(inventory_cls) else None
+                        ),
+                        "inventory_manager_class": (
+                            class_name(inventory_cls) if _valid_ptr(inventory_cls) else None
                         ),
                         "controller_pri_loadout": read_pri_equipment(human_pri),
                         "controller_class_chain": class_ancestry(
@@ -409,6 +435,9 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                     ),
                     "pawn": f"0x{pawn:08X}" if pawn else None,
                     "pawn_class": pawn_class_name,
+                    "pawn_in_active_actor_array": (
+                        pawn in actors if pawn else False
+                    ),
                     "pawn_property_offset": offset,
                     "pawn_raw_pointer": (
                         f"0x{pawn_raw:08X}" if pawn_raw is not None else None
