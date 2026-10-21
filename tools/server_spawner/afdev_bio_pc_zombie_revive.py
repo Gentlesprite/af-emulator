@@ -50,6 +50,9 @@ class BioZombieReviveProbe:
             "native_zombie_revived": False,
             "session_created": False,
             "partial_native_mutant_spawn_disabled": True,
+            "experimental_original_base_restart_armed": (
+                restart_strategy is not None
+            ),
         }
 
     def _mark(self, status, **extra):
