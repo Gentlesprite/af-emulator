@@ -48,6 +48,7 @@ try:
     from .afdev_bio_player_controller_probe import run_one_bio_controller_creation
     from .afdev_bio_player_pawn_probe import run_one_bio_pc_pawn_probe
     from .afdev_bio_pc_round_respawn import BioRoundRespawnProbe
+    from .afdev_bio_pc_team_setup import run_one_bio_pc_team_setup
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -65,6 +66,7 @@ except ImportError:
     from afdev_bio_player_controller_probe import run_one_bio_controller_creation
     from afdev_bio_player_pawn_probe import run_one_bio_pc_pawn_probe
     from afdev_bio_pc_round_respawn import BioRoundRespawnProbe
+    from afdev_bio_pc_team_setup import run_one_bio_pc_team_setup
 
 
 def _configure_utf8_stdio():
@@ -6399,6 +6401,9 @@ def main():
     bio_controller_pawn_enabled = (
         os.environ.get("AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE", "0").strip() == "1"
     )
+    bio_pc_team_setup_enabled = (
+        os.environ.get("AF_BIO_PC_TEAM_SETUP_PROBE", "0").strip() == "1"
+    )
     bio_round_respawn_enabled = (
         os.environ.get("AF_BIO_PC_ROUND_RESPAWN_PROBE", "0").strip() == "1"
     )
@@ -6410,6 +6415,9 @@ def main():
             "AF_BIO_PLAYER_CONTROLLER_PROBE=1 and "
             "AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE=1"
         )
+    if bio_pc_team_setup_enabled and not bio_controller_probe_enabled:
+        raise SystemExit("AF_BIO_PC_TEAM_SETUP_PROBE requires "
+                         "AF_BIO_PLAYER_CONTROLLER_PROBE=1")
     if bio_controller_pawn_enabled and not bio_controller_probe_enabled:
         raise SystemExit(
             "AF_BIO_PLAYER_CONTROLLER_PAWN_PROBE requires "
