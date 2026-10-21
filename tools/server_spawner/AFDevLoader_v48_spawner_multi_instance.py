@@ -7210,14 +7210,34 @@ def main():
                                 and actor.get("pri_pointer")
                             ]
                             if (
-                                current_census.get("status") != "native_actor_census_completed"
+                                # Original Bio ChoosePlayerStart and
+                                # SpawnDefaultPawnFor explicitly use
+                                # TGBioPlayerController dynamic casts. A
+                                # TGTeamBot in mode 516/521 is not that
+                                # controller type, and live RestartPlayer
+                                # attempts already produced no Pawn. Do not
+                                # repeat this ineffective injected call.
+                                int(args.mode_id) in (516, 521)
+                                or current_census.get("status") != "native_actor_census_completed"
                                 or len(candidates) != 1
                                 or current_census.get("recognized_bot_controllers") != 1
                                 or current_census.get("possessed_bot_pawns") != 0
                                 or read_u32(pi.hProcess, int(bio_authority["game_info"]) + 0x244) != 1
                             ):
-                                bot_probe["restart_status"] = "blocked_invalid_native_bot_state"
+                                bot_probe["restart_status"] = (
+                                    "blocked_bio_controller_type_mismatch"
+                                    if int(args.mode_id) in (516, 521)
+                                    else "blocked_invalid_native_bot_state"
+                                )
                                 bot_probe["restart_census"] = current_census
+                                bot_probe["restart_reason"] = (
+                                    "Original Bio scripts cast to TGBioPlayerController; "
+                                    "native AddBots creates TGTeamBot. "
+                                    "The previously tested RestartPlayer call "
+                                    "did not create a Pawn."
+                                    if int(args.mode_id) in (516, 521)
+                                    else "native bot state failed validation"
+                                )
                             else:
                                 controller = int(candidates[0]["controller"], 16)
                                 bot_probe["restart_status"] = "dispatching_original_restartplayer"
