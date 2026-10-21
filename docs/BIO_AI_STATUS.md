@@ -404,3 +404,38 @@ Current truth: no bot spawned in the latest run because the EIP validation block
 5. Original game offline checks: the 584-MiB historical PH dump's **real player** resolves `UTTeamInfo`, `TeamIndex=0`, `iCurBagID=0`, and 16 equipped entries through reflected properties, while the expanded original-game script inventory returns **32 functions**, including inherited `Killed` and `ChangeTeam`. All changed Python files passed AST parsing.
 
 **Next development milestone:** The generic `TGTeamBot`'s original UE3 AIController lineage does not satisfy Bio's `TGBioPlayerController` casts/role-specific equipment and infection paths. Investigate a *verified native Bio-compatible player-controller lifecycle*, including actual team/PRI, valid per-player bag, spawned/equipped Weapon, infection conversions and death handling. The new read-only fields and exact script bodies will distinguish missing team from a Bio-specific invalid index. No repeated native `AddBots → base SpawnDefaultPawnFor → UTBot.Possess` test is needed without a substantive change to game compatibility. **Advanced Python combat tactics remain offline.**
+
+## Twelfth milestone — one original PVP inventory initialization experiment ready (2026-10-21)
+
+Following the original plaintext suicide/Team[-1] report, static reflected original Windows game inspection showed:
+- The actual stock original `TGPVPGame.AddInventoryFor(PlayerPawn)` UnrealScript UFunction is declared on the TGPVPGame superclass, has exactly one 4-byte ObjectProperty Pawn parameter at offset 0, flags `0x00020802`, 1,771-byte script body, original UE3 interpreter thunk `0x0048DB10`; the saved full Windows dump's reflected UFunction `0x208CAD40` passed strict exact-signature validation. This script explicitly casts its Pawn to `TGPawn` and its PRI to `TGPVPPlayerReplicationInfo` and uses a `TGInventoryManager`; unlike original `TGBioMatch.RestartPlayer` it does not start with a cast to `TGBioPlayerController`. Static compatibility is not proof it will equip a weapon in live Bio.
+- The original `InventoryManager.InventoryChain` is a reflected ObjectProperty (offset `0x1D4` on the saved original build) separate from `Pawn.Weapon`; the original saved PVE human's `InventoryChain` resolves to a real `TGWeap_QBS09_Content`. This distinguishes *creation* from *selection/equipping*.
+- Other inherited methods, `Pawn.AddDefaultInventory` and `TGPawn.AddDefaultInventory`, contain only 3 bytes of UnrealScript in the original dump (effectively no meaningful weapon creation). The alternate `UTGame.AddDefaultInventory` in that original PVE instance has a DefaultInventory array of **253 entries**. Do not blindly invoke either as a weapon workaround.
+
+**Changes pushed on feature/intelligent-match-bots:**
+
+1. `afdev_bio_native_census.py` now captures Pawn inventory-manager UClass inheritance and reflected `InventoryChain` actor pointer/class. Bot PRI UClass ancestry is recorded, in addition to the previously added typed `TeamInfo.TeamIndex`, `TGPlayerReplicationInfo.iCurBagID`, health, weapon and flags.
+2. New `tools/server_spawner/afdev_bio_inventory_activation.py`: an explicitly opted-in, **ONE CALL MAX** invocation of the original `TGPVPGame.AddInventoryFor(PlayerPawn)`. Only runs after a genuinely possessed `TGTeamBot`/Pawn has been verified, with real `TGBioPlayerReplicationInfo` deriving from `TGPVPPlayerReplicationInfo`, original `TGBioPlayerInventoryManager` deriving from `TGInventoryManager`, valid original team index 0/1 and active bag index 0–4, 1–64 original inventory entries, health >0, no current Weapon, no existing InventoryChain, bBot true, bDead false, and exact original UFunction ABI. **Bad bag -1 or TeamIndex -1 blocks invocation**; never fabricate UIN, alter bag/Team fields, insert actor pointers or invent weapon IDs. If preflight passes, the already verified game-thread ProcessEvent trampoline invokes the original inherited function once and then re-censuses genuine inventory-chain and Weapon actors.
+3. Loader only runs the new stage when `AF_BIO_NATIVE_INVENTORY_PROBE=1` **and** `AF_BIO_NATIVE_PAWN_PROBE=1` has observed genuine Pawn possession. Otherwise it records `blocked_no_verified_native_bio_pawn`. The inventory flag is OFF by default. `server/assaultfire_ds_spawner.py` now logs `inventory_activation` and `weapon_native_observed`. The existing `SESSION_READY.json.bio-bot-probe.json` and persistent `BIO_NATIVE_*.json` retain the full state checkpoints.
+4. `afdev_bio_lifecycle.py` records inventory chain class/pointer changes independently of Weapon, through death and controller removal. No looped respawn, AI input or tick-level memory writes were added.
+5. Offline checks: all four touched Python files syntax parse. Saved original AFDEV memory dump confirmed exactly matching `TGPVPGame.AddInventoryFor` UFunction ABI. Mocked authoritative actor/PRI test allowed **one original inventory call**, reported `native_inventory_created_weapon_unselected` if only the chain changed, and made **zero calls** for invalid bag -1 or invalid team -1.
+
+**NEXT NECESSARY LIVE TEST** (isolated room; can still crash or leave due to original invalid Bio lifecycle; stop if crashes). From repo root after pulling `feature/intelligent-match-bots`:
+
+```powershell
+$env:AF_BIO_BOT_COUNT = '1'
+$env:AF_BIO_NATIVE_PAWN_PROBE = '1'
+$env:AF_BIO_NATIVE_INVENTORY_PROBE = '1'
+Remove-Item Env:AF_BIO_BOT_RESTART -ErrorAction SilentlyContinue
+py -3.12 .\\server\\assaultfire_server_v143b.py --server-only
+```
+
+Enter Mutation / Horror City once. Watch for `BIO-BOT ... inventory_activation=...`, capture the latest **both** `runtime/bio-bot-captures/BIO_NATIVE_*.json` and `BIO_LIFECYCLE_*.json` and optionally new `LaunchPlaintext*.log`; stop after one run or on native process crash. Interpret precisely:
+- `blocked_invalid_original_bag`: bot's per-match bag was never initialized; cannot safely grant inventory until original bag setup is reconstructed.
+- `blocked_invalid_original_team`: TeamInfo/TeamIndex missing or invalid before inventory; repair actual Bio team assignment first.
+- `original_inventory_returned_no_native_weapon`: function returned but original game failed to add an inventory actor; examine original bag-to-weapon mapping or Bio subclass gate.
+- `native_inventory_created_weapon_unselected`: genuine native Weapon actor is in InventoryChain, but none was selected; investigate original native SetCurrentWeapon with valid actor instead of spawning more.
+- `native_weapon_equipped_client_unverified`: genuine server Pawn.Weapon exists, but replication/shooting must still be verified separately.
+- `native_inventory_preflight_or_call_failed`: engine signature/state or ProcessEvent failed; stop and inspect before retry.
+
+**This milestone DOES NOT fix suicide or Bio round teardown.** The original log conclusively shows the generic TGTeamBot is suicided and then logged out when the Bio stage transitions; invalid Teams[-1]/Teams[2] and UIN=0 are still unaddressed. A playable intelligent bot requires a native Bio-compatible lifecycle and post-infection AI, not just weapons. This one targeted test is necessary to determine whether the existing authoritative Pawn can receive original inventory *before* attempting the more invasive controller/round work.
