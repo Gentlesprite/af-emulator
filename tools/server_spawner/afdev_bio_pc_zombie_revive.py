@@ -10,13 +10,21 @@ from __future__ import annotations
 
 import struct
 
+# Genuine original zombie Pawns observed in the Bio 516 game mode. An
+# arbitrary Pawn inheriting TGBioZombiePawn is not enough evidence to claim
+# that the original infection lifecycle completed.
+KNOWN_MUTANT_PAWN_CLASSES = frozenset({
+    "TGBioTerminator_Content",
+    "TGBioHulkZombie_Content",
+})
+
 def _pawn(census, address):
     return [x for x in (census.get("spawn_environment") or {}).get(
         "pawn_examples", []) if x.get("pawn") == address]
 
 
 class BioZombieReviveProbe:
-    """Observe one Terminator death; never issue partial mutant spawn calls."""
+    """Observe one original Bio mutant death; never issue partial spawn calls."""
 
     def __init__(self, *, controller, game_info, hproc, read_u32,
                  read_remote, census, invoke, publish=None):
@@ -32,7 +40,7 @@ class BioZombieReviveProbe:
         self.original_mutant_profile = None
         self.finished = False
         self.report = {
-            "status": "awaiting_original_terminator",
+            "status": "awaiting_original_mutant",
             "attempted_spawn_calls": 0,
             "attempted_possess_calls": 0,
             "native_zombie_revived": False,
@@ -95,7 +103,7 @@ class BioZombieReviveProbe:
                 candidates = _pawn(snap, pc_pawn)
                 if (
                     len(candidates) == 1
-                    and candidates[0].get("class") == "TGBioTerminator_Content"
+                    and candidates[0].get("class") in KNOWN_MUTANT_PAWN_CLASSES
                     and candidates[0].get("controller_raw_pointer")
                        == f"0x{self.controller:08X}"
                 ):
@@ -109,10 +117,12 @@ class BioZombieReviveProbe:
                         "weapon_class": original.get("weapon_class"),
                         "inventory_chain_class": original.get("inventory_chain_class"),
                         "location": original.get("location"),
+                        "team_index": (bot.get("pri_match_state") or {}).get("team_index"),
+                        "sessionless_controller": bot.get("has_session_player_object") is False,
                     }
                     return self._mark(
-                        "original_terminator_alive",
-                        original_terminator_pawn=pc_pawn,
+                        "original_bio_mutant_alive",
+                        original_mutant_pawn=pc_pawn,
                         original_mutant_profile=self.original_mutant_profile,
                     )
                 return self.report
@@ -135,6 +145,8 @@ class BioZombieReviveProbe:
             # another incomplete world actor.
             return self._mark(
                 "blocked_partial_zombie_spawn_requires_original_restart",
+                blocker="original_restartplayer_waiting_for_client_load_complete",
+                required_native_path="TGBioMatch.RestartPlayer_original_Bio_initialization",
                 original_mutant_profile=self.original_mutant_profile,
                 native_zombie_revived=False,
                 attempted_spawn_calls=0,
