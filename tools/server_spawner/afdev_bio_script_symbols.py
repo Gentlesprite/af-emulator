@@ -40,6 +40,16 @@ IMPORTANT_METHODS = frozenset((
     "TGRoundMatch.AddBot",
     "UTGame.AddBot",
     "UTGame.SpawnBot",
+    # Original Bio PlayerController flow needed to distinguish server-only
+    # Pawn lifecycle from network-owned client loading and inventory hooks.
+    "TGBioPlayerController.RestartPlayer",
+    "TGBioPlayerController.ClientRestart",
+    "TGBioPlayerController.Possess",
+    "TGBioPlayerController.PawnDied",
+    "TGBioPlayerController.NotifyTeamChanged",
+    "TGPlayerController.Possess",
+    "TGPlayerController.ClientRestart",
+    "PlayerController.ClientRestart",
 ))
 
 
