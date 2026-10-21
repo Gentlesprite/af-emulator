@@ -512,6 +512,7 @@ MEM_RELEASE = 0x8000
 
 MEM_COMMIT = 0x1000
 MEM_PRIVATE = 0x20000
+MEM_IMAGE = 0x1000000
 PAGE_NOACCESS = 0x01
 PAGE_GUARD = 0x100
 
@@ -6012,10 +6013,15 @@ def _verify_bio_resume_eip(hproc, address):
         or not (base <= address < base + length)
         or protect & (PAGE_GUARD | PAGE_NOACCESS)
         or not executable
+        # Crashed PID 10960: invalid execute target was outside all mapped
+        # EXE/DLL images. Never hijack a thread already running in a
+        # dynamically allocated native trampoline or stale private RX page.
+        or int(region.Type) != MEM_IMAGE
     ):
         raise ValueError(
-            f"Bio resume EIP 0x{address:08X} is not committed executable "
-            f"(state=0x{int(region.State):X}, protect=0x{protect:X})"
+            f"Bio resume EIP 0x{address:08X} is not original image code "
+            f"(state=0x{int(region.State):X}, protect=0x{protect:X}, "
+            f"type=0x{int(region.Type):X})"
         )
     read_remote(hproc, address, 1)  # exact byte must still be readable
     return protect
