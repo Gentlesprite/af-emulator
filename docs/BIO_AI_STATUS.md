@@ -186,3 +186,17 @@ It returned `[AFDEV-BIO-LIVE] UNAVAILABLE: no DS SESSION_READY.json found`.
 **Next single isolated test:** pull the latest branch, set `AF_BIO_BOT_COUNT=1`, remove the ineffective `AF_BIO_BOT_RESTART` variable (if present), and start the user's usual `py -3.12 .\\server\\assaultfire_server_v143b.py --server-only`. Enter Mutation/Horror City as usual. No second diagnostic command is necessary. After native bot probe finishes, check `runtime/bio-bot-captures` and upload the newest `BIO_NATIVE_*.json` file. It remains present even if the room closes. If the process crashes before capture, use its loader log.
 
 **Blocking development work:** Recover and analyze the **live Bio `RestartPlayer`** and pawn spawning bytecode from that saved file to establish the actual early-return branch; only then decide whether a verified native bot spawn fix is safe. The Advanced AI sidecar remains disconnected from live actor control.
+
+## Fifth live run — persistent original Bio capture confirmed (2026-10-21, 15:17 local)
+
+User's real Mutation/Horror City screenshot and uploaded `SESSION_READY(7).json`, `SESSION_READY.json.bio-bot-probe(4).json`, `BRIDGE_STATE(10).json`, `loader(20261021-111656).log`, and ZONE log confirm:
+
+- Dedicated AFDEV process PID **7956** was ready and relaying at UDP 7777. Original game `TGBioGame.TGBioMatch` loaded `Bio-Capital_4_Main`, mode 516.
+- Reflected `GameInfo.AddBots(1)` completed. `NumBots: 0 → 1`, and one original `TGTeamBot` controller (`0x19773800`) was observed alongside a `TGBioPlayerReplicationInfo` (`0x246F2800`).
+- Its reflected Pawn pointer remained exactly **0** at offset +472; no possessed bot Pawn was observed. The 36 Bio spawn-point actors and one real human `TGBioPlayerPawn_Content` were present. The in-game scoreboard lists **Evolution** as dead; the screenshot does not independently correlate that name to the bot controller.
+- The new automatic **persistent read-only capture succeeded**, recording this exact local path:
+  `D:\\AssaultFirePH - Copy\\af-emulator-main Original\\runtime\\bio-bot-captures\\BIO_NATIVE_room-1-slot-0_PID7956_20261021-111710-299375.json`.
+- That **actual `BIO_NATIVE_*.json` file has not yet been uploaded to the conversation**. The uploaded probe report references its path but contains **no live UFunction script bytecode**. Neither the latest log nor screenshot can establish which Bio UnrealScript conditional blocks Pawn creation. Do not make more speculative native calls.
+- The connected Windows remote-desktop device was offline when checked, so it could not be read remotely.
+
+**Next required step (no new game test):** upload the exact persistent `BIO_NATIVE_room-1-slot-0_PID7956_20261021-111710-299375.json` file from `runtime/bio-bot-captures`. Analyze the captured `script_inventory.methods` entries for `TGBioMatch.RestartPlayer`, `SpawnDefaultPawnFor`, `ChoosePlayerStart`, `AddBot`, eligibility checks and inherited override resolution. Only implement native spawn activation after verifying the branch from this loaded original-bytecode evidence. The Advanced Python AI stays in dry-run, non-actuating mode.
