@@ -114,6 +114,11 @@ def inspect_bio_addbots(hproc, game_info, *, read_u32, read_remote, construct_fn
     }
 
 
+def _code_ptr(value):
+    """x86 instruction addresses are byte-addressed, never 4-byte aligned."""
+    return type(value) is int and 0x10000 <= value < 0x7FFF0000
+
+
 def build_addbots_trampoline(game_info, function, parameter_ptr, done_ptr, resume_eip):
     """Preserve the interrupted game-thread context around ProcessEvent.
 
@@ -125,8 +130,14 @@ def build_addbots_trampoline(game_info, function, parameter_ptr, done_ptr, resum
         ("parameter_ptr", parameter_ptr), ("done_ptr", done_ptr),
         ("resume_eip", resume_eip),
     ):
-        if not _ptr(value):
-            raise BioBotPreflightError(f"invalid {name} pointer")
+        # Only UObject and native parameter-buffer pointers need 4-byte
+        # alignment. An interrupted EIP often points into a function body
+        # at an odd address and was previously rejected before AddBots ran.
+        valid = _code_ptr(value) if name == "resume_eip" else _ptr(value)
+        if not valid:
+            raise BioBotPreflightError(
+                f"invalid {name} pointer: 0x{int(value):08X}"
+            )
     p = lambda n: struct.pack("<I", n)
     return (
         b"\x9c\x60"                         # pushfd; pushad
