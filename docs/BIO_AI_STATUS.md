@@ -79,3 +79,36 @@ The complete one-bot probe state machine was checked offline with mocked native 
 The Advanced Python worker also now runs its proposed actions through `afdev_bio_ai_actuator_gate.py`. Offline checks demonstrated role switching (human fire → zombie pursuit → melee), rejection of unverified target IDs, nav waypoint checks, stale frame refusal and dry-run output only.
 
 **Native movement/fire is still disabled intentionally.** Original dump signatures for `Controller.MoveTo/MoveToward` are *latent*, so they cannot safely be treated as ordinary independent `ProcessEvent` calls from an external game-thread trampoline. The user-selected Advanced intelligence remains a planner, not yet a live AFDEV actor controller.
+
+## Live breakthrough: original Bio spawned TGTeamBot but not Pawn (2026-10-21 10:54 local)
+
+The user supplied two Assault Fire screenshots, backend ZONE log, `SESSION_READY.json.bio-bot-probe(1).json` and `loader(9).log` from the exact branch with direct native `GameInfo.AddBots`.
+
+**Verified observed live facts**:
+- Mutation ModeId **516**, Horror City `Bio-Capital_4_Main`, true authoritative `TGBioGame.TGBioMatch` GameInfo.
+- `GameInfo.AddBots(1)` through `UObject::ProcessEvent` completed without crashing; the reflected UFunction matched the expected one-int ABI.
+- `GameInfo.NumPlayers` remained 1; **`GameInfo.NumBots` increased 0 → 1**.
+- Actor-array census: 92 → 105 → 112 actors; recognized bots **0 → 1**; live **`TGTeamBot` controller at `0x19043800`** at both post-call checkpoints.
+- **0 possessed Pawn pointers**. The gameplay screenshot shows a second scoreboard entry `Cathode` marked `Dead`. This appears consistent with bot player-state replication, but its actual identity has not been independently correlated with the native controller. No AI locomotion/combat is proven.
+- The problem is now **native bot controller → Pawn creation/possession**, not `AddBots` command dispatch. Ignore unrelated `0xFF02` ZONE packets for this stage.
+
+**Implemented after receiving this live evidence**:
+- The native census now reports the actual reflected `Pawn` property offset, raw pointer, whether the property was absent/zero/unreadable, optional `PlayerReplicationInfo` pointer and class, and original `GameInfo.DefaultPawnClass`, all read-only.
+- New `afdev_bio_restart.py` validates the native `RestartPlayer(NewPlayer)` UFunction on this exact build (nonlatent, one 4-byte ObjectProperty at offset zero, script thunk `0x0048DB10`). Original 584-MiB process dump **successfully validated** the `TGTeamGame.RestartPlayer` ABI: 235 script bytes, `0x20002` flags, 4-byte parameter.
+- The existing native UE3 trampoline was reused for two recognized functions. One **separate**, opt-in recovery call asks the *original* `GameInfo.RestartPlayer(TGTeamBot)` to find a valid spawn/pawn; no fake human user or direct pawn position manipulation.
+- Strict recovery gate: `AF_BIO_BOT_RESTART=1` **and** `AF_BIO_BOT_COUNT=1`; exactly one `TGTeamBot` controller, no possessed pawn, `NumBots==1`, reflected `Pawn` property with a **genuine null** pointer and valid `PlayerReplicationInfo`, plus exact UFunction ABI. If any requirement fails, it only logs `restart_status=blocked_invalid_native_bot_state` (or a diagnostic reason). No repeated restarts.
+- A completed native RestartPlayer request is **not** spawn proof. The loader takes immediate/delayed read-only actor census snapshots and logs `native_restart_pawn_observed_unverified` or `native_restart_no_pawn_observed`; retail-client visibility and behavior still need independent proof.
+
+### Next experimental local test — restart ONLY, once
+
+On the feature branch in the same administrator PowerShell that launches your established `--server-only` command:
+
+```powershell
+$env:AF_BIO_BOT_COUNT = '1'
+$env:AF_BIO_BOT_RESTART = '1'
+py -3.12 .\\server\\assaultfire_server_v143b.py --server-only
+```
+
+Create **Mutation → Horror City** (Mode 516, Map 39, at least two slots) and enter normally. Watch `[DS-SPAWNER] BIO-BOT ... restart=...`. The report is beside your live `SESSION_READY.json` as `SESSION_READY.json.bio-bot-probe.json`. **Stop and provide the loader log if AFDEV crashes**; never force or repeatedly invoke RestartPlayer. The `RestartPlayer` call remains experimental and could trigger unsuitable Bio state transitions. Do not start the Python Advanced AI sidecar; the native Pawn activation must be confirmed first.
+
+To revert this experimental restart without changing files, remove `AF_BIO_BOT_RESTART` and restart the server. The one-bot creation experiment itself remains controlled separately by `AF_BIO_BOT_COUNT`.
