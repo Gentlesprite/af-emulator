@@ -7848,6 +7848,51 @@ def main():
                             "attempted_spawn_calls": 0,
                         }
                         publish_bio_probe(bot_probe)
+                # Separate mutation-death revival from human round reset.
+                # The original server rejects the ordinary zombie respawn for
+                # sessionless PCs after the Terminator death-effect timer.
+                zombie_revive_probe = None
+                if bio_zombie_revive_enabled:
+                    stage = bot_probe.get("bio_pc_pawn_activation") or {}
+                    gi = int((bio_authority or {}).get("game_info") or 0)
+                    if (
+                        gi and bot_probe.get("returned_controller")
+                        and stage.get("native_pawn_possessed") is True
+                    ):
+                        try:
+                            zombie_revive_probe = BioZombieReviveProbe(
+                                controller=int(bot_probe["returned_controller"], 16),
+                                game_info=gi,
+                                hproc=pi.hProcess,
+                                read_u32=read_u32,
+                                read_remote=read_remote,
+                                census=lambda: scan_native_bot_controllers(
+                                    pi.hProcess, final_gworld, gi,
+                                    read_u32=read_u32, read_remote=read_remote,
+                                ),
+                                invoke=lambda actor, sig, buf, label, return_offset=None: (
+                                    _invoke_checked_bio_gameinfo_function(
+                                        pi.hProcess, pi.hThread, actor, sig, 0, label,
+                                        payload=buf, return_offset=return_offset,
+                                    )
+                                ),
+                                publish=lambda event: (
+                                    bot_probe.__setitem__("bio_pc_zombie_revive", event),
+                                    publish_bio_probe(bot_probe),
+                                ),
+                            )
+                            bot_probe["bio_pc_zombie_revive"] = dict(zombie_revive_probe.report)
+                        except (ValueError, TypeError, RuntimeError) as exc:
+                            bot_probe["bio_pc_zombie_revive"] = {
+                                "status": "blocked_original_zombie_probe_setup",
+                                "error": f"{type(exc).__name__}: {exc}",
+                            }
+                    else:
+                        bot_probe["bio_pc_zombie_revive"] = {
+                            "status": "blocked_original_bio_pawn_unverified",
+                            "attempted_spawn_calls": 0,
+                        }
+                    publish_bio_probe(bot_probe)
                 print(
                     "[AFDEV-v41] Press Ctrl+C in this loader only when you "
                     "want to stop monitoring; AFDEV is not modified on disk."
