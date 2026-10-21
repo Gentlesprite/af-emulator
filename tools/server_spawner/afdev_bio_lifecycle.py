@@ -15,7 +15,10 @@ from pathlib import Path
 import re
 import time
 
-SAMPLE_OFFSETS = (0, 1, 2, 4, 7, 11, 16, 22, 30, 45, 60, 90, 120)
+SAMPLE_OFFSETS = (
+    0, 1, 2, 4, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+    21, 22, 25, 30, 45, 60, 90, 120,
+)
 
 
 def _identifier(text):
@@ -39,6 +42,7 @@ class BioLifecycleRecorder:
         self.index = 0
         self.previous = None
         self.finished = False
+        self.tracked_pawns = set()
         dest = Path(repo_root) / "runtime" / "bio-bot-captures"
         dest.mkdir(parents=True, exist_ok=True)
         self.path = dest / (
@@ -102,6 +106,8 @@ class BioLifecycleRecorder:
                 "weapon_class": attached.get("weapon_class") if attached else None,
                 "inventory_manager_class": attached.get("inventory_manager_class") if attached else None,
                 "pawn_controller": attached.get("controller_raw_pointer") if attached else None,
+                "controller_lifecycle": entry.get("lifecycle"),
+                "pawn_lifecycle": attached.get("lifecycle") if attached else None,
             })
         env = native.get("spawn_environment", {})
         return {
@@ -141,9 +147,28 @@ class BioLifecycleRecorder:
                 ("weapon_pointer", "weapon_pointer_changed"),
                 ("inventory_manager_class", "inventory_manager_changed"),
                 ("pawn_in_actor_array", "pawn_actor_membership_changed"),
+                ("controller_lifecycle", "controller_lifecycle_changed"),
+                ("pawn_lifecycle", "pawn_lifecycle_changed"),
             ]:
                 if before.get(field) != after.get(field):
                     event_types.append((name, controller))
+        for ptr in sorted(set(previous.get("tracked_pawns", {})) |
+                          set(current.get("tracked_pawns", {}))):
+            prior = previous.get("tracked_pawns", {}).get(ptr)
+            latest = current.get("tracked_pawns", {}).get(ptr)
+            if prior is not None and latest is None:
+                event_types.append(("tracked_pawn_disappeared", ptr))
+            elif prior is None and latest is not None:
+                event_types.append(("tracked_pawn_appeared", ptr))
+            elif prior is not None and latest is not None:
+                for field, event in (
+                    ("health", "tracked_pawn_health_changed"),
+                    ("controller", "tracked_pawn_owner_changed"),
+                    ("lifecycle", "tracked_pawn_lifecycle_changed"),
+                    ("weapon_class", "tracked_pawn_weapon_changed"),
+                ):
+                    if prior.get(field) != latest.get(field):
+                        event_types.append((event, ptr))
         if previous.get("native_num_bots") != current.get("native_num_bots"):
             event_types.append(("num_bots_changed", None))
         return [
@@ -176,6 +201,25 @@ class BioLifecycleRecorder:
         except (OSError, RuntimeError, ValueError, TypeError) as exc:
             counts = {"error": f"{type(exc).__name__}: {exc}"}
         snapshot = self._condense(census, counts, elapsed)
+        # Keep following the original bot Pawn identity even AFTER the
+        # controlling TGTeamBot disappears. Otherwise later Pawn destruction
+        # cannot be linked to the earlier controller removal.
+        for bot in snapshot["bot_controllers"]:
+            ptr = bot.get("pawn")
+            if ptr:
+                self.tracked_pawns.add(ptr)
+        pawn_rows = census.get("spawn_environment", {}).get("pawn_examples", [])
+        snapshot["tracked_pawns"] = {
+            p["pawn"]: {
+                "controller": p.get("controller_raw_pointer"),
+                "class": p.get("class"),
+                "weapon_class": p.get("weapon_class"),
+                "inventory_manager_class": p.get("inventory_manager_class"),
+                "health": (p.get("lifecycle") or {}).get("health"),
+                "lifecycle": p.get("lifecycle"),
+            }
+            for p in pawn_rows if p.get("pawn") in self.tracked_pawns
+        }
         snapshot["counts_error"] = counts.get("error")
         self.record["events"].extend(self._events(self.previous, snapshot))
         self.previous = snapshot
