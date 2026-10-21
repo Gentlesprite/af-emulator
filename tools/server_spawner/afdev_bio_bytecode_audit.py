@@ -140,7 +140,7 @@ def analyze_capture(snapshot):
             pointer = int(pointer_text, 16)
         except (ValueError, TypeError):
             continue
-        token = b"\\x2e" + struct.pack("<Q", pointer)
+        token = bytes([0x2E]) + struct.pack("<Q", pointer)
         for method in (
             "TGBioMatch.RestartPlayer",
             "TGBioMatch.SpawnDefaultPawnFor",
