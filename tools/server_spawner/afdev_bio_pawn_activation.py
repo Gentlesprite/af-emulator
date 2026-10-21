@@ -86,7 +86,7 @@ def create_reflection(hproc, *, read_u32, read_remote):
             cls = u(cls + SUPER)
         return items
 
-    def function(owner, name, *, parms_size, script_len, flags, params):
+    def function(owner, owner_name, name, *, parms_size, script_len, flags, params):
         for obj, cls_name in ancestry(owner):
             if cls_name != owner_name:
                 continue
@@ -137,12 +137,9 @@ def create_reflection(hproc, *, read_u32, read_remote):
         raise BioBotPreflightError(f"native {owner_name} class not in hierarchy")
 
     # Keep the lookup explicit in the wrapper to avoid inherited override calls.
-    def original_method(instance, owner_name_arg, func_name, **kwargs):
-        nonlocal owner_name
-        owner_name = owner_name_arg
-        return function(u(instance + CLASS), func_name, **kwargs)
+    def original_method(instance, owner_name, func_name, **kwargs):
+        return function(u(instance + CLASS), owner_name, func_name, **kwargs)
 
-    owner_name = None
     return u, obj_name, ancestry, original_method
 
 
