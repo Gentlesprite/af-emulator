@@ -108,6 +108,8 @@ class BioLifecycleRecorder:
                 "weapon_pointer": attached.get("weapon_pointer") if attached else None,
                 "weapon_class": attached.get("weapon_class") if attached else None,
                 "inventory_manager_class": attached.get("inventory_manager_class") if attached else None,
+                "inventory_chain_class": attached.get("inventory_chain_class") if attached else None,
+                "inventory_chain_pointer": attached.get("inventory_chain_pointer") if attached else None,
                 "pawn_controller": attached.get("controller_raw_pointer") if attached else None,
                 "controller_lifecycle": entry.get("lifecycle"),
                 "pawn_lifecycle": attached.get("lifecycle") if attached else None,
@@ -149,6 +151,7 @@ class BioLifecycleRecorder:
                 ("dead", "pri_dead_flag_changed"),
                 ("weapon_pointer", "weapon_pointer_changed"),
                 ("inventory_manager_class", "inventory_manager_changed"),
+                ("inventory_chain_pointer", "inventory_chain_changed"),
                 ("pawn_in_actor_array", "pawn_actor_membership_changed"),
                 ("controller_lifecycle", "controller_lifecycle_changed"),
                 ("pawn_lifecycle", "pawn_lifecycle_changed"),
@@ -172,6 +175,7 @@ class BioLifecycleRecorder:
                     ("controller", "tracked_pawn_owner_changed"),
                     ("lifecycle", "tracked_pawn_lifecycle_changed"),
                     ("weapon_class", "tracked_pawn_weapon_changed"),
+                    ("inventory_chain_pointer", "tracked_pawn_inventory_chain_changed"),
                 ):
                     if prior.get(field) != latest.get(field):
                         event_types.append((event, ptr))
@@ -221,6 +225,8 @@ class BioLifecycleRecorder:
                 "class": p.get("class"),
                 "weapon_class": p.get("weapon_class"),
                 "inventory_manager_class": p.get("inventory_manager_class"),
+                "inventory_chain_class": p.get("inventory_chain_class"),
+                "inventory_chain_pointer": p.get("inventory_chain_pointer"),
                 "health": (p.get("lifecycle") or {}).get("health"),
                 "lifecycle": p.get("lifecycle"),
             }
