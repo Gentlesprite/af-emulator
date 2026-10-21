@@ -12,7 +12,8 @@ except ImportError:
 
 
 def run_one_bio_pc_team_setup(*, stage1, game_info, hproc, read_u32,
-                              read_remote, census, invoke, publish=None):
+                              read_remote, census, invoke, publish=None,
+                              allow_loading_human=False):
     report = {"status": "not_started", "attempted_team_calls": 0,
               "native_team_assigned": False, "session_created": False}
 
@@ -52,7 +53,7 @@ def run_one_bio_pc_team_setup(*, stage1, game_info, hproc, read_u32,
                 or bot_team.get("team_status") != "null"
                 or human.get("class") != "TGBioPlayerController"
                 or human.get("pawn") != baseline[0].get("pawn")
-                or not human.get("pawn")
+                or (not allow_loading_human and not human.get("pawn"))
                 or human.get("has_session_player_object") is not True
                 or human.get("has_player_replication_info") is not True
                 or real_team.get("team_status") != "reflected_team_index"
