@@ -42,6 +42,7 @@ try:
     from .afdev_bio_pawn_activation import (
         preflight_base_spawn, preflight_bot_possess,
     )
+    from .afdev_bio_activation_runner import run_one_bio_pawn_activation
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -53,6 +54,7 @@ except ImportError:
     from afdev_bio_pawn_activation import (
         preflight_base_spawn, preflight_bot_possess,
     )
+    from afdev_bio_activation_runner import run_one_bio_pawn_activation
 
 
 def _configure_utf8_stdio():
@@ -7214,6 +7216,41 @@ def main():
                             ),
                             publish=publish_bio_probe,
                         )
+                        # Opt-in NEW base-GameInfo + UTBot native Pawn path.
+                        # The known-broken Bio override is not used here.
+                        # Default off until the user requests an isolated
+                        # AFDEV live test; all internal stages fail closed.
+                        if os.environ.get("AF_BIO_NATIVE_PAWN_PROBE", "0").strip() == "1":
+                            if bot_probe.get("status") != "native_addbots_count_increased_unverified":
+                                bot_probe["pawn_activation"] = {
+                                    "status": "blocked_stock_bot_not_verified",
+                                }
+                            else:
+                                gi = int(bio_authority.get("game_info") or 0)
+                                bot_probe["pawn_activation"] = run_one_bio_pawn_activation(
+                                    mode_id=int(args.mode_id),
+                                    game_info=gi,
+                                    hproc=pi.hProcess,
+                                    read_u32=read_u32,
+                                    read_remote=read_remote,
+                                    census=lambda: scan_native_bot_controllers(
+                                        pi.hProcess, final_gworld, gi,
+                                        read_u32=read_u32,
+                                        read_remote=read_remote,
+                                    ),
+                                    invoke=lambda actor, sig, buf, label, return_offset=None: (
+                                        _invoke_checked_bio_gameinfo_function(
+                                            pi.hProcess, pi.hThread, actor,
+                                            sig, 0, label,
+                                            payload=buf,
+                                            return_offset=return_offset,
+                                        )
+                                    ),
+                                    publish=lambda detail: publish_bio_probe({
+                                        **bot_probe, "pawn_activation": detail,
+                                    }),
+                                )
+                            publish_bio_probe(bot_probe)
                         # A genuine native TGTeamBot was created in the
                         # October 21 Bio run, but it had no Pawn. A second
                         # experimental step can ask the ORIGINAL Bio GameInfo
