@@ -1391,6 +1391,8 @@ class DedicatedServerSpawner:
                         (snapshot.get("pawn_activation") or {}).get("attempted_spawn_calls"),
                         (snapshot.get("pawn_activation") or {}).get("attempted_possess_calls"),
                         (snapshot.get("pawn_activation") or {}).get("observed_native_bot_pawn"),
+                        (snapshot.get("inventory_activation") or {}).get("status"),
+                        (snapshot.get("inventory_activation") or {}).get("native_weapon_observed"),
                         snapshot.get("persistent_capture"),
                         snapshot.get("lifecycle_capture"),
                         snapshot.get("reason"),
@@ -1411,6 +1413,8 @@ class DedicatedServerSpawner:
                             f"restart_pawn={snapshot.get('restart_observed_pawn')} "
                             f"pawn_activation={(snapshot.get('pawn_activation') or {}).get('status', 'off')} "
                             f"pawn_native_observed={(snapshot.get('pawn_activation') or {}).get('observed_native_bot_pawn')} "
+                            f"inventory_activation={(snapshot.get('inventory_activation') or {}).get('status', 'off')} "
+                            f"weapon_native_observed={(snapshot.get('inventory_activation') or {}).get('native_weapon_observed')} "
                             f"client_spawn_confirmed={int(snapshot.get('confirmed_spawned_bots') or 0)} "
                             f"persistent_capture={snapshot.get('persistent_capture') or 'pending'} "
                             f"lifecycle_capture={snapshot.get('lifecycle_capture') or 'pending'} "
