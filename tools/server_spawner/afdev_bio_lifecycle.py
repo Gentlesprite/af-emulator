@@ -145,6 +145,12 @@ class BioLifecycleRecorder:
                     "team_index": (row.get("pri_match_state") or {}).get(
                         "team_index"
                     ),
+                    "team_status": (row.get("pri_match_state") or {}).get(
+                        "team_status"
+                    ),
+                    "bag_id": (row.get("pri_match_state") or {}).get("bag_id"),
+                    "equipment_status": (row.get("pri_equipment") or {}).get("status"),
+                    "equipped_item_count": (row.get("pri_equipment") or {}).get("count"),
                     "lifecycle": row.get("lifecycle"),
                 }
                 for row in native.get("bio_player_controllers", [])[:16]
@@ -224,6 +230,9 @@ class BioLifecycleRecorder:
                 ("waiting_for_client_load_complete", "bio_controller_loading_state_changed"),
                 ("has_player_replication_info", "bio_controller_pri_changed"),
                 ("team_index", "bio_controller_team_changed"),
+                ("team_status", "bio_controller_team_status_changed"),
+                ("bag_id", "bio_controller_bag_changed"),
+                ("equipped_item_count", "bio_controller_equipment_count_changed"),
                 ("lifecycle", "bio_controller_lifecycle_changed"),
             ):
                 if old_pc[controller].get(field) != new_pc[controller].get(field):
