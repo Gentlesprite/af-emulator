@@ -7530,7 +7530,17 @@ def main():
                                     or not human_ready_for_spawn
                                 ):
                                     bot_probe["bio_pc_pawn_activation"] = {
-                                        "status": "blocked_no_verified_original_bio_pc",
+                                        "status": (
+                                            "blocked_original_bio_team_not_assigned"
+                                            if (
+                                                initial.get("status") == "original_bio_controller_created_with_pri_sessionless"
+                                                and bio_pc_team_setup_enabled
+                                                and bot_probe.get("bio_pc_team_setup", {}).get("native_team_assigned") is not True
+                                            ) else "blocked_no_verified_original_bio_pc"
+                                        ),
+                                        "prior_team_stage": (
+                                            bot_probe.get("bio_pc_team_setup", {}).get("status")
+                                        ),
                                         "attempted_spawn_calls": 0,
                                         "attempted_possess_calls": 0,
                                     }
