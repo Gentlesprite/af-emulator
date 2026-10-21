@@ -434,6 +434,13 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                         )
                     inventory = safe_u(actor + inventory_off) if inventory_off is not None else None
                     inventory_cls = safe_u(inventory + UOBJECT_CLASS) if _valid_ptr(inventory) else None
+                    chain_off = property_offset(
+                        inventory_cls, "InventoryChain", "ObjectProperty"
+                    ) if _valid_ptr(inventory_cls) else None
+                    chain = safe_u(inventory + chain_off) if (
+                        _valid_ptr(inventory) and chain_off is not None
+                    ) else None
+                    chain_cls = safe_u(chain + UOBJECT_CLASS) if _valid_ptr(chain) else None
                     environment["pawn_examples"].append({
                         "pawn": f"0x{actor:08X}",
                         "class": class_name(cls),
@@ -455,6 +462,16 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                         ),
                         "inventory_manager_class": (
                             class_name(inventory_cls) if _valid_ptr(inventory_cls) else None
+                        ),
+                        "inventory_manager_class_chain": (
+                            class_ancestry(inventory_cls) if _valid_ptr(inventory_cls) else []
+                        ),
+                        "inventory_chain_property_offset": chain_off,
+                        "inventory_chain_pointer": (
+                            f"0x{chain:08X}" if _valid_ptr(chain_cls) else None
+                        ),
+                        "inventory_chain_class": (
+                            class_name(chain_cls) if _valid_ptr(chain_cls) else None
                         ),
                         "controller_pri_loadout": read_pri_equipment(human_pri),
                         "controller_pri_match_state": read_pri_match_state(human_pri),
@@ -557,6 +574,7 @@ def scan_native_bot_controllers(hproc, gworld, game_info, *,
                         f"0x{pri_raw:08X}" if _valid_ptr(pri_cls) else None
                     ),
                     "pri_class": class_name(pri_cls) if _valid_ptr(pri_cls) else None,
+                    "pri_class_chain": class_ancestry(pri_cls) if _valid_ptr(pri_cls) else [],
                     "pri_raw_boolean_fields": pri_flags,
                     "pri_loadout": read_pri_equipment(pri_raw),
                     "pri_match_state": read_pri_match_state(pri_raw),
