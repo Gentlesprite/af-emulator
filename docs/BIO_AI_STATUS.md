@@ -872,3 +872,14 @@ Corrected observer evidence routing: observe_original_mutant(snapshot) is observ
 Verification: replayed actual PID10156 condensed alive/dead captures through observer (reconstructed census keys, no UE3 execution). Dead-first rejects, 1728HP profile retained, observation makes no native call, two fresh null observations reach the supplied strategy exactly once. All local changed sources parse. This is not proof of successful native revival or simultaneous spawning.
 
 Next irreducible live test: same sequenced flags as prior milestone, after updating branch. Round one infection, round two human recovery, wait until bot is naturally mutant then firearm kill as human. Preserve matched progress/lifecycle/plaintext. Stop on native crash or incomplete mutant. Same-time spawn remains unresolved because the sessionless controller still fails the original TGGame loading gate; do not advertise this observer repair as synchronized spawn or finished mutant respawning.
+
+
+## Thirty-third milestone — PID11812 base-only failure and full Bio override experiment (2026-10-22)
+
+PID11812 actually dispatched GameInfo.RestartPlayer once: original 3288HP Terminator with claw -> replacement Terminator at 100HP, no claw/inventory. The base-only path is now disabled with zero dispatches, and startup rejects its old configuration.
+
+Captured TGBioMatch.RestartPlayer (1204 bytes) calls parent TGTeamGame.RestartPlayer, then independently checks existing Pawn reciprocal ownership/PRI/Team1 and performs Bio initialization. New separate AF_BIO_PC_FULL_BIO_RESTART_PROBE=1 resolves BOTH original ABIs before any native action, runs the base lifecycle once, verifies the exact newly owned mutant and unchanged human in fresh censuses, then invokes original TGBioMatch.RestartPlayer(NewPlayer) once. Parent still encounters the authentic loading gate; the hypothesis is the Bio post-parent block initializes the existing Pawn. This is control-flow-grounded but NOT live verified. No direct writes to load flag/UPlayer/health/inventory/pointers, no guessed TurnToZombie arguments.
+
+The full flag requires original-base/zombie flags; sequenced mode still waits for successful human round recovery and weapon bootstrap remains OFF. New attempted_bio_init_calls/original_bio_dispatch distinguish initialization from spawn. Success requires health >100, original claw/inventory, Team1, and reciprocal ownership after Bio initialization. Otherwise report incomplete/blocked with no retries.
+
+Verification: changed sources parse; offline mocks verify two-call order, complete acceptance, incomplete rejection, changed-human block before Bio call, invalid Bio ABI prevents initial base spawn, base-only entry dispatches nothing. These checks do not execute original UnrealScript. Necessary next live test: existing sequenced flags plus AF_BIO_PC_FULL_BIO_RESTART_PROBE=1. Same-time spawning remains unresolved; this experiment is not finished event-based integration.
