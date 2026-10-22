@@ -883,3 +883,10 @@ Captured TGBioMatch.RestartPlayer (1204 bytes) calls parent TGTeamGame.RestartPl
 The full flag requires original-base/zombie flags; sequenced mode still waits for successful human round recovery and weapon bootstrap remains OFF. New attempted_bio_init_calls/original_bio_dispatch distinguish initialization from spawn. Success requires health >100, original claw/inventory, Team1, and reciprocal ownership after Bio initialization. Otherwise report incomplete/blocked with no retries.
 
 Verification: changed sources parse; offline mocks verify two-call order, complete acceptance, incomplete rejection, changed-human block before Bio call, invalid Bio ABI prevents initial base spawn, base-only entry dispatches nothing. These checks do not execute original UnrealScript. Necessary next live test: existing sequenced flags plus AF_BIO_PC_FULL_BIO_RESTART_PROBE=1. Same-time spawning remains unresolved; this experiment is not finished event-based integration.
+
+
+## Full-restart launch preset and verification blocker (2026-10-22)
+
+Added tools/research/run_bio_full_restart_test.py: no dependencies, launches the existing server-only entry with the complete explicit one-bot/full-Bio/sequenced settings in a child environment. Disables legacy Pawn/inventory/restart probes and weapon bootstrap without modifying the caller environment. Refuses non-Windows and stale loaders; reuses existing game path configuration or detects adjacent Binaries/Win32. Prints effective settings and performs no retries. Source syntax checked only.
+
+Windows DESKTOP-BTFD6M9 was offline during this continuation; no new run could be read or prepared. Full two-stage Bio restart remains UNVERIFIED; latest native evidence is PID11812 base-only 100HP/clawless failure. Do not claim backend currently running from an earlier observation. Next invocation after updating checkout: py -3.12 .\\tools\\research\\run_bio_full_restart_test.py. Capture actual one-base/one-Bio calls and resulting complete mutant. Synchronized spawning remains unimplemented.
