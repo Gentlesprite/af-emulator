@@ -112,7 +112,9 @@ class BioRoundRespawnProbe:
                 )
                 if (
                     team == 1 and len(zombie) == 1
-                    and zombie[0].get("class") == "TGBioHulkZombie_Content"
+                    and zombie[0].get("class") in (
+                        "TGBioHulkZombie_Content", "TGBioTerminator_Content"
+                    )
                     and zombie[0].get("controller_raw_pointer")
                     == f"0x{self.controller:08X}"
                 ):
@@ -308,3 +310,4 @@ class BioRoundRespawnProbe:
             weapon_class=rows[0].get("weapon_class") if rows else None,
             native_weapon_observed=bool(rows and rows[0].get("weapon_pointer")),
         )
+
