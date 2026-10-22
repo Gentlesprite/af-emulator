@@ -52,7 +52,7 @@ try:
     from .afdev_bio_pc_team_setup import run_one_bio_pc_team_setup
     from .afdev_bio_pc_weapon_bootstrap import run_one_bio_pc_weapon_bootstrap
     from .afdev_bio_pc_zombie_revive import BioZombieReviveProbe
-    from .afdev_bio_pc_native_restart_probe import attempt_original_base_zombie_restart
+    from .afdev_bio_pc_native_restart_probe import attempt_original_bio_zombie_restart
 except ImportError:
     from afdev_bio_bot_probe import plan_from_environment, run_native_probe
     from afdev_bio_direct_spawn import (
@@ -73,7 +73,7 @@ except ImportError:
     from afdev_bio_pc_team_setup import run_one_bio_pc_team_setup
     from afdev_bio_pc_weapon_bootstrap import run_one_bio_pc_weapon_bootstrap
     from afdev_bio_pc_zombie_revive import BioZombieReviveProbe
-    from afdev_bio_pc_native_restart_probe import attempt_original_base_zombie_restart
+    from afdev_bio_pc_native_restart_probe import attempt_original_bio_zombie_restart
 
 
 def _configure_utf8_stdio():
@@ -6437,6 +6437,17 @@ def main():
     bio_original_base_restart_enabled = (
         os.environ.get("AF_BIO_PC_ORIGINAL_BASE_RESTART_PROBE", "0").strip() == "1"
     )
+    bio_full_restart_enabled = (
+        os.environ.get("AF_BIO_PC_FULL_BIO_RESTART_PROBE", "0").strip() == "1"
+    )
+    if bio_original_base_restart_enabled and not bio_full_restart_enabled:
+        raise SystemExit(
+            "Base-only mutant restart is disabled: PID11812 produced a 100HP "
+            "clawless mutant. Full Bio initialization requires the separate "
+            "AF_BIO_PC_FULL_BIO_RESTART_PROBE=1 experiment."
+        )
+    if bio_full_restart_enabled and not bio_original_base_restart_enabled:
+        raise SystemExit("Full Bio restart requires AF_BIO_PC_ORIGINAL_BASE_RESTART_PROBE=1")
     bio_round_respawn_enabled = (
         os.environ.get("AF_BIO_PC_ROUND_RESPAWN_PROBE", "0").strip() == "1"
     )
@@ -8106,7 +8117,7 @@ def main():
                                     publish_bio_probe(bot_probe),
                                 ),
                                 restart_strategy=(
-                                    attempt_original_base_zombie_restart
+                                    attempt_original_bio_zombie_restart
                                     if bio_original_base_restart_enabled else None
                                 ),
                             )
