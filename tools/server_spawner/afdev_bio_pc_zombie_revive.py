@@ -90,6 +90,45 @@ class BioZombieReviveProbe:
             return None
         return bot, human
 
+    def observe_original_mutant(self, snap):
+        """Consume a fresh census for profile evidence only; NEVER dispatch."""
+        if self.finished or self.zombie_seen:
+            return self.report
+        pair = self._pair(snap)
+        if pair is None:
+            return self.report
+        bot, human = pair
+        pc_pawn = bot.get("pawn")
+        candidates = _pawn(snap, pc_pawn)
+        if (
+            len(candidates) == 1
+            and candidates[0].get("class") in KNOWN_MUTANT_PAWN_CLASSES
+            and (candidates[0].get("lifecycle") or {}).get("health", 0) > 100
+            and str(candidates[0].get("weapon_class") or "").endswith("Claw_Content")
+            and candidates[0].get("inventory_chain_class") == candidates[0].get("weapon_class")
+            and candidates[0].get("controller_raw_pointer")
+               == f"0x{self.controller:08X}"
+        ):
+            self.zombie_seen = True
+            self.original_human = human["controller"]
+            original = candidates[0]
+            self.original_mutant_profile = {
+                "pawn": pc_pawn,
+                "class": original.get("class"),
+                "health": (original.get("lifecycle") or {}).get("health"),
+                "weapon_class": original.get("weapon_class"),
+                "inventory_chain_class": original.get("inventory_chain_class"),
+                "location": original.get("location"),
+                "team_index": (bot.get("pri_match_state") or {}).get("team_index"),
+                "sessionless_controller": bot.get("has_session_player_object") is False,
+            }
+            return self._mark(
+                "original_bio_mutant_alive",
+                original_mutant_pawn=pc_pawn,
+                original_mutant_profile=self.original_mutant_profile,
+            )
+        return self.report
+
     def poll(self):
         if self.finished:
             return self.report
@@ -125,32 +164,7 @@ class BioZombieReviveProbe:
             bot, human = pair
             pc_pawn = bot.get("pawn")
             if not self.zombie_seen:
-                candidates = _pawn(snap, pc_pawn)
-                if (
-                    len(candidates) == 1
-                    and candidates[0].get("class") in KNOWN_MUTANT_PAWN_CLASSES
-                    and candidates[0].get("controller_raw_pointer")
-                       == f"0x{self.controller:08X}"
-                ):
-                    self.zombie_seen = True
-                    self.original_human = human["controller"]
-                    original = candidates[0]
-                    self.original_mutant_profile = {
-                        "pawn": pc_pawn,
-                        "class": original.get("class"),
-                        "health": (original.get("lifecycle") or {}).get("health"),
-                        "weapon_class": original.get("weapon_class"),
-                        "inventory_chain_class": original.get("inventory_chain_class"),
-                        "location": original.get("location"),
-                        "team_index": (bot.get("pri_match_state") or {}).get("team_index"),
-                        "sessionless_controller": bot.get("has_session_player_object") is False,
-                    }
-                    return self._mark(
-                        "original_bio_mutant_alive",
-                        original_mutant_pawn=pc_pawn,
-                        original_mutant_profile=self.original_mutant_profile,
-                    )
-                return self.report
+                return self.observe_original_mutant(snap)
             if human.get("controller") != self.original_human:
                 self.finished = True
                 return self._mark("blocked_original_human_changed")
