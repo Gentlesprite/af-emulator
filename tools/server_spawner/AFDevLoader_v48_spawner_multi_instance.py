@@ -8150,6 +8150,28 @@ def main():
                     "[AFDEV-v41] Press Ctrl+C in this loader only when you "
                     "want to stop monitoring; AFDEV is not modified on disk."
                 )
+                if bio_lifecycle is not None and zombie_revive_probe is not None:
+                    original_lifecycle_scan = bio_lifecycle.scan
+
+                    def scan_and_observe_original_mutant():
+                        snapshot = original_lifecycle_scan()
+                        ready = (
+                            not bio_sequenced_restart_enabled
+                            or (bio_round_probe is not None
+                                and bio_round_probe.done
+                                and bio_round_probe.state.get("native_round_respawn_observed") is True)
+                        )
+                        if ready:
+                            # The existing lifecycle scan may observe a living
+                            # mutant that dies before the next separate scan.
+                            # Share that fresh evidence, never native dispatch.
+                            try:
+                                zombie_revive_probe.observe_original_mutant(snapshot)
+                            except (ValueError, OSError, RuntimeError, TypeError, KeyError):
+                                pass  # retain lifecycle sample; normal poll checks again
+                        return snapshot
+
+                    bio_lifecycle.scan = scan_and_observe_original_mutant
                 try:
                     while process_alive(pi.hProcess):
                         if bio_lifecycle is not None and not bio_lifecycle.finished:
