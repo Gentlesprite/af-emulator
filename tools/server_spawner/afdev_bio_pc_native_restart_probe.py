@@ -18,6 +18,15 @@ except ImportError:
 
 
 def attempt_original_base_zombie_restart(probe, human_controller, human_pawn):
+    """PID11812 disproved base-only restart; never repeat partial mutants."""
+    return probe._mark(
+        "blocked_base_only_restart_proven_incomplete",
+        native_zombie_revived=False, attempted_spawn_calls=0,
+        attempted_possess_calls=0, attempted_bio_init_calls=0,
+    )
+
+
+def attempt_original_bio_zombie_restart(probe, human_controller, human_pawn):
     """Called once from the verified native mutant-death observer, not a loop."""
     def mark(status, **facts):
         return probe._mark(status, **facts)
@@ -69,6 +78,14 @@ def attempt_original_base_zombie_restart(probe, human_controller, human_pawn):
                 ("NewPlayer", "ObjectProperty", 0, 4, 1, False),
             ],
         )
+        # Resolve BOTH functions before creating anything. The Bio override
+        # calls the loading-gated parent, then separately initializes an
+        # already owned Team1 mutant. No guessed TurnToZombie parameters.
+        bio_restart_fn = method(
+            probe.game_info, "TGBioMatch", "RestartPlayer",
+            parms_size=4, script_len=1204, flags=0x00820002,
+            params=[("NewPlayer", "ObjectProperty", 0, 4, 1, False)],
+        )
         last = probe.census()
         ready = probe._pair(last)
         if (
@@ -114,6 +131,46 @@ def attempt_original_base_zombie_restart(probe, human_controller, human_pawn):
                 original_dispatch=result,
             )
         pawn = pawns[0]
+        if (
+            pawn.get("class") != original.get("class")
+            or new_pawn == original.get("pawn")
+            or pawn.get("controller_raw_pointer") != f"0x{probe.controller:08X}"
+            or human.get("controller") != human_controller
+            or human.get("pawn") != human_pawn
+        ):
+            return mark("blocked_bio_init_pawn_or_human_changed", original_dispatch=result)
+        fresh = probe.census()
+        ready = probe._pair(fresh)
+        owned = [p for p in (fresh.get("spawn_environment") or {}).get("pawn_examples", [])
+                 if p.get("pawn") == new_pawn]
+        if (ready is None or ready[0].get("pawn") != new_pawn
+                or ready[1].get("controller") != human_controller
+                or ready[1].get("pawn") != human_pawn
+                or len(owned) != 1
+                or owned[0].get("class") != original.get("class")
+                or owned[0].get("controller_raw_pointer") != f"0x{probe.controller:08X}"
+                or (owned[0].get("lifecycle") or {}).get("bDeleteMe") is not False
+                or (owned[0].get("lifecycle") or {}).get("bTearOff") is not False):
+            return mark("blocked_bio_init_authority_changed", original_dispatch=result)
+        mark("dispatching_original_bio_restart_initialization_once",
+             attempted_bio_init_calls=1, original_dispatch=result,
+             original_bio_function="TGBioMatch.RestartPlayer")
+        bio_result = probe.invoke(
+            probe.game_info, bio_restart_fn,
+            struct.pack("<I", probe.controller), "TGBioMatch.RestartPlayer",
+        )
+        finished = probe.census()
+        new_pair = probe._pair(finished)
+        if new_pair is None or new_pair[0].get("pawn") != new_pawn:
+            return mark("original_bio_restart_ownership_changed",
+                        original_dispatch=result, original_bio_dispatch=bio_result)
+        bot, human = new_pair
+        pawns = [p for p in (finished.get("spawn_environment") or {}).get("pawn_examples", [])
+                 if p.get("pawn") == new_pawn]
+        if len(pawns) != 1:
+            return mark("original_bio_restart_pawn_not_observed",
+                        original_dispatch=result, original_bio_dispatch=bio_result)
+        pawn = pawns[0]
         health = (pawn.get("lifecycle") or {}).get("health")
         actual_weapon = pawn.get("weapon_class")
         chain = pawn.get("inventory_chain_class")
@@ -140,8 +197,8 @@ def attempt_original_base_zombie_restart(probe, human_controller, human_pawn):
         # An incomplete 100HP/clawless Pawn is NEVER considered success.
         # No second dispatch, attempted cleanup, or direct engine write.
         return mark(
-            "original_base_restart_full_mutant_verified"
-            if verified else "original_base_restart_incomplete_mutant",
+            "original_bio_restart_full_mutant_verified"
+            if verified else "original_bio_restart_incomplete_mutant",
             native_zombie_revived=verified,
             revived_pawn=new_pawn,
             revived_class=pawn.get("class"),
@@ -149,6 +206,7 @@ def attempt_original_base_zombie_restart(probe, human_controller, human_pawn):
             revived_weapon=actual_weapon,
             revived_inventory_class=chain,
             original_dispatch=result,
+            original_bio_dispatch=bio_result,
         )
     except (
         ValueError, OSError, RuntimeError, TypeError, KeyError,
@@ -158,3 +216,4 @@ def attempt_original_base_zombie_restart(probe, human_controller, human_pawn):
             "original_base_restart_failed_or_blocked",
             error=f"{type(exc).__name__}: {exc}",
         )
+
