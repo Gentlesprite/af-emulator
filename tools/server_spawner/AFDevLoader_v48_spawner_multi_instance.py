@@ -6446,8 +6446,20 @@ def main():
             "AF_BIO_PC_ZOMBIE_REVIVE_PROBE=1 for authoritative "
             "natural mutant-death observation"
         )
+    bio_sequenced_restart_enabled = (
+        os.environ.get("AF_BIO_PC_SEQUENCED_RESTART_PROBE", "0").strip() == "1"
+    )
+    if bio_sequenced_restart_enabled and not (
+        bio_original_base_restart_enabled and bio_zombie_revive_enabled
+        and bio_round_respawn_enabled and not bio_pc_weapon_enabled
+    ):
+        raise SystemExit(
+            "AF_BIO_PC_SEQUENCED_RESTART_PROBE requires original base restart, "
+            "zombie revival and round recovery enabled, with weapon bootstrap=0"
+        )
     if bio_original_base_restart_enabled and (
-        bio_pc_weapon_enabled or bio_round_respawn_enabled
+        bio_pc_weapon_enabled
+        or (bio_round_respawn_enabled and not bio_sequenced_restart_enabled)
     ):
         raise SystemExit(
             "Isolate the unverified native mutant base-restart experiment: "
@@ -8191,7 +8203,25 @@ def main():
                                     "[AFDEV-BIO-BOT] One-shot round recovery: "
                                     + str(status.get("status")), flush=True,
                                 )
-                        if zombie_revive_probe is not None and not zombie_revive_probe.finished:
+                        # Sequential two-player experiment: do not observe or
+                        # dispatch mutant revival until the one-shot human
+                        # round recovery has FINISHED and verified possession.
+                        # Both calls use this same synchronous game-thread
+                        # bridge; no parallel native invocation is introduced.
+                        mutant_restart_ready = not bio_sequenced_restart_enabled
+                        if bio_sequenced_restart_enabled and zombie_revive_probe is not None:
+                            if bio_round_probe is not None and bio_round_probe.done:
+                                mutant_restart_ready = (
+                                    bio_round_probe.state.get("native_round_respawn_observed") is True
+                                )
+                                if not mutant_restart_ready and not zombie_revive_probe.finished:
+                                    zombie_revive_probe.finished = True
+                                    zombie_revive_probe._mark("blocked_sequenced_round_recovery_failed")
+                            elif zombie_revive_probe.report.get("status") != "awaiting_verified_human_round_recovery":
+                                zombie_revive_probe._mark("awaiting_verified_human_round_recovery")
+                        if (zombie_revive_probe is not None
+                                and not zombie_revive_probe.finished
+                                and mutant_restart_ready):
                             previous_zombie = zombie_revive_probe.zombie_seen
                             result = zombie_revive_probe.poll()
                             if zombie_revive_probe.finished or (
@@ -8413,4 +8443,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
